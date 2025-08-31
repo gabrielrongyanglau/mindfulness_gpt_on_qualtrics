@@ -6,15 +6,14 @@ type Log = { who: "you" | "coach"; text: string };
 export default function RealtimeMindfulness() {
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
-  const [speaking, setSpeaking] = useState(false); // you are sending audio
-  const [assistantSpeaking, setAssistantSpeaking] = useState(false); // ← NEW
+  const [speaking, setSpeaking] = useState(false);
+  const [assistantSpeaking, setAssistantSpeaking] = useState(false);
   const [logs, setLogs] = useState<Log[]>([]);
-  const [voice, setVoice] = useState("alloy");
+  const [voice] = useState("alloy"); // voice is set server-side in the session
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const micTrackRef = useRef<MediaStreamTrack | null>(null);
-  const audioSenderRef = useRef<RTCRtpSender | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
 
@@ -23,20 +22,13 @@ export default function RealtimeMindfulness() {
     setLogs((L) => [...L, { who, text }]);
   }
 
-  // Attach listeners to remote audio element to know when assistant is speaking
+  // Track when the assistant is speaking via <audio> element
   useEffect(() => {
     const el = remoteAudioRef.current;
     if (!el) return;
-
     const onPlaying = () => setAssistantSpeaking(true);
     const onEnded = () => setAssistantSpeaking(false);
-    const onPause = () => {
-      // Some browsers fire pause between chunks; debounce a bit
-      setTimeout(() => {
-        if (el.paused) setAssistantSpeaking(false);
-      }, 50);
-    };
-
+    const onPause = () => setTimeout(() => el.paused && setAssistantSpeaking(false), 50);
     el.addEventListener("playing", onPlaying);
     el.addEventListener("ended", onEnded);
     el.addEventListener("pause", onPause);
@@ -47,28 +39,15 @@ export default function RealtimeMindfulness() {
     };
   }, []);
 
-  // Helper: extract final assistant text if it only arrives on "response.completed"
   function extractFinalAssistantText(msg: any): string | null {
     const blocks = msg?.response?.output_text;
-    if (Array.isArray(blocks) && blocks.length) {
-      const first = blocks[0];
-      if (typeof first?.content === "string" && first.content.trim()) {
-        return first.content;
-      }
-    }
+    if (Array.isArray(blocks) && blocks[0]?.content?.trim?.()) return blocks[0].content;
     const out = msg?.response?.output;
     if (Array.isArray(out)) {
       const texts: string[] = [];
       for (const block of out) {
-        const content = block?.content;
-        if (Array.isArray(content)) {
-          for (const c of content) {
-            if (c?.type?.includes("text") && typeof c?.text === "string") {
-              texts.push(c.text);
-            } else if (c?.type?.includes("output_text") && typeof c?.text === "string") {
-              texts.push(c.text);
-            }
-          }
+        for (const c of block?.content ?? []) {
+          if (typeof c?.text === "string") texts.push(c.text);
         }
       }
       const joined = texts.join("");
@@ -88,60 +67,45 @@ export default function RealtimeMindfulness() {
       const token: string = client_secret?.value;
       if (!token) throw new Error("Missing ephemeral token");
 
-      // 2) Prepare mic (but do not send yet)
+      // 2) Prepare mic (don’t send until Speak is pressed)
       const mic = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
       micStreamRef.current = mic;
       micTrackRef.current = mic.getAudioTracks()[0] || null;
-      if (micTrackRef.current) {
-        micTrackRef.current.enabled = false; // start muted
-      }
+      if (micTrackRef.current) micTrackRef.current.enabled = false;
 
       // 3) PeerConnection
       const pc = new RTCPeerConnection();
       pcRef.current = pc;
 
-      // Remote audio
       pc.ontrack = (e) => {
         const remote = remoteAudioRef.current!;
         remote.srcObject = e.streams[0];
-        // 'playing' event will set assistantSpeaking=true
         remote.play().catch(() => {});
       };
 
       // Ensure an audio m-line exists
       pc.addTransceiver("audio", { direction: "sendrecv" });
 
-      // Attach track (disabled initially)
-      if (micTrackRef.current) {
-        audioSenderRef.current = pc.addTrack(micTrackRef.current, mic);
-      }
+      // Attach mic track (disabled) so the m-line is ready; we’ll just toggle enabled
+      if (micTrackRef.current) pc.addTrack(micTrackRef.current, mic);
 
       // Data channel for events
       const dc = pc.createDataChannel("oai-events");
       dcRef.current = dc;
-
       dc.onmessage = (ev) => {
         let msg: any;
         try { msg = JSON.parse(ev.data); } catch { return; }
         const t: string = String(msg.type || "");
 
-        // USER transcript (your speech)
-        if (
-          (t.includes("input_audio_transcription") || t.includes("speech_transcript")) &&
-          (msg.delta || msg.text)
-        ) {
+        // User transcript
+        if ((t.includes("input_audio_transcription") || t.includes("speech_transcript")) && (msg.delta || msg.text)) {
           append("you", msg.delta ?? msg.text);
           return;
         }
 
-        // ASSISTANT text (streaming)
+        // Assistant text (streaming)
         if ((t.includes("response.output_text") || t.includes("response.text")) && msg.delta) {
           append("coach", msg.delta);
           return;
@@ -151,33 +115,30 @@ export default function RealtimeMindfulness() {
           return;
         }
 
-        // Completion (turn end); some snapshots only provide final text here
+        // Turn completion (final text may arrive only here)
         if (t === "response.completed") {
           const finalText = extractFinalAssistantText(msg);
           if (finalText) append("coach", finalText);
-          // Safety: ensure we re-enable Speak after model is done (in case audio events are missed)
-          setAssistantSpeaking(false);
+          setAssistantSpeaking(false); // safety
           append("coach", "");
         }
       };
 
-      // Offer
+      // Offer + wait for ICE gathering complete
       const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
       await pc.setLocalDescription(offer);
-
-      // Wait for ICE gathering complete (no-trickle)
       await new Promise<void>((resolve) => {
         if (pc.iceGatheringState === "complete") return resolve();
-        function check() {
+        const onIce = () => {
           if (pc.iceGatheringState === "complete") {
-            pc.removeEventListener("icegatheringstatechange", check);
+            pc.removeEventListener("icegatheringstatechange", onIce);
             resolve();
           }
-        }
-        pc.addEventListener("icegatheringstatechange", check);
+        };
+        pc.addEventListener("icegatheringstatechange", onIce);
       });
 
-      // Send the SDP to Realtime
+      // Send SDP to Realtime
       const resp = await fetch("https://api.openai.com/v1/realtime", {
         method: "POST",
         body: pc.localDescription!.sdp!,
@@ -188,8 +149,6 @@ export default function RealtimeMindfulness() {
         },
       });
       if (!resp.ok) throw new Error(await resp.text());
-
-      // Remote answer
       const answer = await resp.text();
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
 
@@ -219,12 +178,11 @@ export default function RealtimeMindfulness() {
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current = null;
     micTrackRef.current = null;
-    audioSenderRef.current = null;
 
     setConnected(false);
   }
 
-  // ---- Push-to-Talk controls ----
+  // Push-to-Talk
   function startSpeaking() {
     if (!micTrackRef.current) return;
     micTrackRef.current.enabled = true;
@@ -237,11 +195,10 @@ export default function RealtimeMindfulness() {
   }
   function toggleSpeaking() {
     if (!connected) return;
-    if (speaking) stopSpeaking();
-    else startSpeaking();
+    speaking ? stopSpeaking() : startSpeaking();
   }
 
-  // Optional: typed barge-in (left enabled; remove if you want zero interruption)
+  // Optional typed message
   async function sendText(text: string) {
     const dc = dcRef.current;
     if (!dc || dc.readyState !== "open") return;
@@ -254,7 +211,8 @@ export default function RealtimeMindfulness() {
       <div className="w-full max-w-3xl">
         <h1 className="text-2xl md:text-3xl font-semibold mb-2">Mindfulness — Realtime Voice</h1>
         <p className="opacity-80 mb-4">
-          Tap <em>Connect</em>, then use <em>Speak/Stop</em> for push-to-talk. The Speak button is disabled while the coach is talking.
+          Tap <em>Connect</em>, then use <em>Speak/Stop</em> for push-to-talk. The Speak button is hidden until you connect,
+          and auto-disables while the coach is talking.
         </p>
 
         <div className="flex flex-wrap gap-3 mb-4 items-center">
@@ -267,36 +225,39 @@ export default function RealtimeMindfulness() {
               {connecting ? "Connecting…" : "🔊 Connect"}
             </button>
           ) : (
-            <button
-              onClick={disconnect}
-              className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-black font-medium shadow"
-            >
-              ⏹️ Disconnect
-            </button>
-          )}
+            <>
+              <button
+                onClick={disconnect}
+                className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-black font-medium shadow"
+              >
+                ⏹️ Disconnect
+              </button>
 
-          <button
-            onClick={toggleSpeaking}
-            disabled={!connected || !micTrackRef.current || assistantSpeaking}  // ← disable when assistant speaking
-            className={`px-4 py-2 rounded-2xl font-medium shadow border ${
-              speaking
-                ? "bg-amber-400 text-black border-amber-500 hover:bg-amber-300"
-                : assistantSpeaking
-                ? "bg-neutral-800 border-neutral-700 opacity-70 cursor-not-allowed"
-                : "bg-neutral-900 border-neutral-700 hover:bg-neutral-800"
-            }`}
-            title={assistantSpeaking ? "Assistant is speaking…" : "Push-to-Talk"}
-            aria-disabled={assistantSpeaking}
-          >
-            {speaking ? "🛑 Stop" : assistantSpeaking ? "🔇 Coach talking…" : "🎙️ Speak"}
-          </button>
+              {/* Speak button appears only AFTER connected */}
+              <button
+                onClick={toggleSpeaking}
+                disabled={assistantSpeaking || !micTrackRef.current}
+                className={`px-4 py-2 rounded-2xl font-medium shadow border ${
+                  speaking
+                    ? "bg-amber-400 text-black border-amber-500 hover:bg-amber-300"
+                    : assistantSpeaking
+                    ? "bg-neutral-800 border-neutral-700 opacity-70 cursor-not-allowed"
+                    : "bg-neutral-900 border-neutral-700 hover:bg-neutral-800"
+                }`}
+                title={assistantSpeaking ? "Assistant is speaking…" : "Push-to-Talk"}
+                aria-disabled={assistantSpeaking}
+              >
+                {speaking ? "🛑 Stop" : assistantSpeaking ? "🔇 Coach talking…" : "🎙️ Speak"}
+              </button>
+            </>
+          )}
         </div>
 
         {/* Logs panel */}
         <div className="rounded-2xl border border-neutral-800 bg-neutral-900/40 backdrop-blur p-4 space-y-2 max-h-[60vh] overflow-y-auto">
           {logs.length === 0 && (
             <p className="opacity-60">
-              Logs will appear here — your transcript and the coach’s text. If nothing shows, confirm the token route enables
+              Logs will appear here — your transcript and the coach’s text. Ensure your token route enables
               <code className="mx-1">input_audio_transcription</code>.
             </p>
           )}
@@ -307,7 +268,27 @@ export default function RealtimeMindfulness() {
           ))}
         </div>
 
-    
+        {/* Optional: text barge-in */}
+        {connected && (
+          <form
+            className="mt-3 flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const fd = new FormData(e.currentTarget as HTMLFormElement);
+              const t = String(fd.get("t") || "");
+              if (t.trim()) sendText(t.trim());
+              (e.currentTarget as HTMLFormElement).reset();
+            }}
+          >
+            <input
+              name="t"
+              placeholder="(Optional) Type to interrupt with text…"
+              className="flex-1 bg-neutral-900 border border-neutral-700 rounded px-3 py-2 text-sm"
+              autoComplete="off"
+            />
+            <button className="px-3 py-2 rounded-lg bg-neutral-800 border border-neutral-700">Send</button>
+          </form>
+        )}
 
         <audio ref={remoteAudioRef} autoPlay playsInline />
         <footer className="text-xs opacity-60 mt-4">Built for research; audio is streamed only.</footer>
