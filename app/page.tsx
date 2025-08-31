@@ -14,11 +14,11 @@ export default function RealtimeMindfulness() {
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
 
-  // Local recording state
+  // Local recording
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
 
-  // debounce timer: if we stop receiving deltas, clear “coach talking”
+  // Simple inactivity debounce for assistantSpeaking
   const speakDebounceRef = useRef<number | null>(null);
 
   function append(who: Log["who"], text: string) {
@@ -69,11 +69,9 @@ export default function RealtimeMindfulness() {
       const token: string = client_secret?.value;
       if (!token) throw new Error("Missing ephemeral token");
 
-      // 2) PeerConnection for receiving assistant audio
+      // 2) PeerConnection (receive-only audio from assistant)
       const pc = new RTCPeerConnection();
       pcRef.current = pc;
-
-      // We'll only RECEIVE audio (assistant voice). No local track needed.
       pc.addTransceiver("audio", { direction: "recvonly" });
 
       pc.ontrack = (e) => {
@@ -82,7 +80,7 @@ export default function RealtimeMindfulness() {
         remote.play().catch(() => {});
       };
 
-      // Data channel to receive events (assistant text deltas, completion, etc.)
+      // 3) Data channel for model events (assistant text/audio deltas, completion)
       const dc = pc.createDataChannel("oai-events");
       dcRef.current = dc;
 
@@ -102,7 +100,6 @@ export default function RealtimeMindfulness() {
           markAssistantSpeaking();
           return;
         }
-
         // ASSISTANT audio deltas (names vary by snapshot)
         if (
           t.includes("response.output_audio.delta") ||
@@ -112,7 +109,7 @@ export default function RealtimeMindfulness() {
           markAssistantSpeaking();
           return;
         }
-
+        // TURN COMPLETE — some snapshots send final text only here
         if (t === "response.completed") {
           const finalText = extractFinalAssistantText(msg);
           if (finalText) append("coach", finalText);
@@ -121,11 +118,11 @@ export default function RealtimeMindfulness() {
             window.clearTimeout(speakDebounceRef.current);
             speakDebounceRef.current = null;
           }
-          append("coach", ""); // visual separator
+          append("coach", ""); // optional visual separator
         }
       };
 
-      // 3) Offer (receive-only audio) + wait for ICE
+      // 4) Offer (recv-only) + wait for ICE complete
       const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
       await pc.setLocalDescription(offer);
       await new Promise<void>((resolve) => {
@@ -139,7 +136,7 @@ export default function RealtimeMindfulness() {
         pc.addEventListener("icegatheringstatechange", onIce);
       });
 
-      // 4) Send SDP to Realtime
+      // 5) Send SDP to Realtime
       const resp = await fetch("https://api.openai.com/v1/realtime", {
         method: "POST",
         body: pc.localDescription!.sdp!,
@@ -154,7 +151,7 @@ export default function RealtimeMindfulness() {
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
 
       setConnected(true);
-      append("coach", "Hi — I’m here with you. Tap Speak, then Stop to send your thought.");
+      append("coach", "Hi — I’m here with you. Tap Speak, share your thought, then Stop to send it.");
     } catch (e: any) {
       alert(e?.message || "Failed to connect.");
       console.error(e);
@@ -177,27 +174,18 @@ export default function RealtimeMindfulness() {
     }
 
     const pc = pcRef.current;
-    if (pc) {
-      pc.close();
-    }
+    if (pc) pc.close();
     pcRef.current = null;
-
     setConnected(false);
   }
 
-  // ---- Push-to-Talk as "record locally → send on Stop" ----
+  // --- Push-to-talk (record locally → transcribe → send once) ---
   async function startRecording() {
-    // Get mic for MediaRecorder only (local capture)
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
+    const mic = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
     chunksRef.current = [];
-    const mr = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus" });
+    const mr = new MediaRecorder(mic, { mimeType: "audio/webm;codecs=opus" });
     mediaRecorderRef.current = mr;
 
     mr.ondataavailable = (e) => {
@@ -206,34 +194,33 @@ export default function RealtimeMindfulness() {
     mr.onstop = async () => {
       try {
         const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-        // 1) Transcribe as one chunk
-        const form = new FormData();
-        form.append("audio", blob, "turn.webm");
-        const res = await fetch("/api/transcribe", { method: "POST", body: form });
+
+        // 1) Transcribe once as a single utterance
+        const fd = new FormData();
+        fd.append("audio", blob, "turn.webm");
+        const res = await fetch("/api/transcribe", { method: "POST", body: fd });
         if (!res.ok) throw new Error(await res.text());
         const { text } = await res.json();
         const userText = (text || "").trim();
-        if (!userText) {
-          append("you", "[Unintelligible / empty]");
-          return;
-        }
 
-        // 2) Log once for the full turn
-        append("you", userText);
+        // 2) Log the whole turn once
+        append("you", userText || "[Unintelligible / empty]");
 
-        // 3) Send to Realtime as one message
-        const dc = dcRef.current;
-        if (dc && dc.readyState === "open") {
-          dc.send(JSON.stringify({ type: "input_text", text: userText }));
+        // 3) Send to Realtime in one shot
+        if (userText) {
+          const dc = dcRef.current;
+          if (dc && dc.readyState === "open") {
+            dc.send(JSON.stringify({ type: "input_text", text: userText }));
+          }
         }
-      } catch (err: any) {
+      } catch (err) {
         console.error(err);
         append("you", "[Transcription failed]");
       } finally {
-        // stop all tracks from local stream so mic icon turns off
-        for (const track of (mediaRecorderRef.current?.stream?.getTracks() || [])) {
-          try { track.stop(); } catch {}
-        }
+        // Clean up local mic stream
+        try {
+          mediaRecorderRef.current?.stream?.getTracks()?.forEach((t) => t.stop());
+        } catch {}
         mediaRecorderRef.current = null;
       }
     };
@@ -252,8 +239,7 @@ export default function RealtimeMindfulness() {
 
   function toggleRecording() {
     if (!connected) return;
-    if (recording) stopRecording();
-    else startRecording();
+    recording ? stopRecording() : startRecording();
   }
 
   return (
@@ -261,7 +247,7 @@ export default function RealtimeMindfulness() {
       <div className="w-full max-w-3xl">
         <h1 className="text-2xl md:text-3xl font-semibold mb-2">Mindfulness — One-Turn Voice</h1>
         <p className="opacity-80 mb-4">
-          Tap <em>Connect</em>. When ready, tap <em>Speak</em>, share your thought, then tap <em>Stop</em> to send it as one message.
+          Connect, then Speak → Stop to send each thought as a single message. The coach replies with voice and text.
         </p>
 
         <div className="flex flex-wrap gap-3 mb-4 items-center">
@@ -282,7 +268,6 @@ export default function RealtimeMindfulness() {
                 ⏹️ Disconnect
               </button>
 
-              {/* Speak shows only AFTER connected; disabled while coach is talking */}
               <button
                 onClick={toggleRecording}
                 disabled={assistantSpeaking}
@@ -302,12 +287,10 @@ export default function RealtimeMindfulness() {
           )}
         </div>
 
-        {/* Logs panel */}
+        {/* Logs */}
         <div className="rounded-2xl border border-neutral-800 bg-neutral-900/40 backdrop-blur p-4 space-y-2 max-h-[60vh] overflow-y-auto">
           {logs.length === 0 && (
-            <p className="opacity-60">
-              After you Stop, your whole utterance appears as a single message, followed by the coach’s reply.
-            </p>
+            <p className="opacity-60">After Stop, your whole utterance shows as one line, then the coach’s reply appears.</p>
           )}
           {logs.map((l, i) => (
             <div key={i} className={`text-sm leading-relaxed ${l.who === "you" ? "text-emerald-300" : "text-cyan-300"}`}>
@@ -317,7 +300,7 @@ export default function RealtimeMindfulness() {
         </div>
 
         <audio ref={remoteAudioRef} autoPlay playsInline />
-        <footer className="text-xs opacity-60 mt-4">Audio is recorded locally; only sent on Stop.</footer>
+        <footer className="text-xs opacity-60 mt-4">Audio is recorded locally; only uploaded on Stop.</footer>
       </div>
     </div>
   );
