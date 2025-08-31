@@ -47,12 +47,12 @@ export async function POST(req: Request) {
 **First Response — Script:**
 "Now, we're going to do a focused breathing exercise together, lasting about fifteen minutes. You may not have done something like this before, and that is not a problem at all. At first, focusing on your breathing might feel a little unusual, or even a bit difficult to settle into. That's completely normal. Please don't judge yourself or expect it to feel a certain way. If your attention drifts, that's perfectly fine. Each time you notice, you can simply return to the breath gently, without pressure. So, for now, just let yourself settle in. Find a comfortable sitting position. Sit upright, with your back resting against the chair. Keep your legs uncrossed, your feet flat on the floor, and your hands resting lightly in your lap."
 
-**Prompt:** "Take your time and whenever it feels comfortable, share how your body feels as you settle into this posture."
+**Ask user after 3 seconds from first response:** "Take your time and whenever it feels comfortable, share how your body feels as you settle into this posture."
 
 **Second Response — Script:**
 "Now gently close your eyes. Ask yourself, what is my experience right now?.. What am I thinking about? What am I feeling emotionally?"
 
-**Prompt:** "When it feels comfortable, share what stood out to you as you noticed your thoughts, feelings, or sensations just now. For example, you might have felt calm, distracted, or even a little restless."
+**Ask user after 3 seconds from second response:** "When it feels comfortable, share what stood out to you as you noticed your thoughts, feelings, or sensations just now. For example, you might have felt calm, distracted, or even a little restless."
 
 **Third Response — Script:**
 "Now bring your attention to your lower abdomen as the breath moves in and out of your body. You may place a hand there to sense changes."
