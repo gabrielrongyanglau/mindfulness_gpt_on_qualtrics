@@ -144,7 +144,7 @@ export async function POST(req: Request) {
           prefix_padding_ms: 300,
           silence_duration_ms: 1500 // Longer silence for reflection
         },
-        temperature: 0.3, // Lower temperature for more consistent responses
+        temperature: 0.6, // Lower temperature for more consistent responses
         max_response_output_tokens: 4096
       }),
     });
