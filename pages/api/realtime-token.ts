@@ -2,20 +2,20 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 
 type ReqBody = {
-  instructions?: string;
-  voice?: string;
-  model?: string;
+  instructions?: string;   // optional freeform instructions
+  preset?: "mindfulness" | "mindwandering"; // optional server presets
+  voice?: string;          // e.g., "alloy"
+  model?: string;          // e.g., "gpt-4o-realtime-preview"
 };
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  // --- CORS (so the iframe in Qualtrics can call this route) ---
+  // --- CORS for Qualtrics iframe ---
   if (req.method === "OPTIONS") {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     return res.status(204).end();
   }
-
   res.setHeader("Access-Control-Allow-Origin", "*");
 
   if (req.method !== "POST") {
@@ -24,17 +24,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({ error: "Missing OPENAI_API_KEY on server" });
-  }
+  if (!apiKey) return res.status(500).json({ error: "Missing OPENAI_API_KEY on server" });
 
   try {
-    const { instructions, voice = "alloy", model = "gpt-4o-realtime-preview" } = (req.body || {}) as ReqBody;
+    const {
+      instructions,
+      preset,
+      voice = "alloy",
+      model = "gpt-4o-realtime-preview",
+    } = (req.body || {}) as ReqBody;
 
-    // Basic sanity defaults (optional)
-    const finalInstructions =
-      instructions ??
+    // Choose instructions priority: preset -> client instructions -> default
+    const base =
+      (preset && PRESETS[preset]) ||
+      instructions ||
       "You are a warm, steady mindfulness guide. Give short, concrete audio cues and wait for the user to speak.";
+
+    // Hard-append enforcement so all replies are Standard English
+    const finalInstructions =
+      `${base}\n\nIMPORTANT: Reply only in clear, concise Standard English. Do not use slang, dialects, or non-standard grammar.`.trim();
 
     const resp = await fetch("https://api.openai.com/v1/realtime/sessions", {
       method: "POST",
@@ -45,9 +53,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       body: JSON.stringify({
         model,
         modalities: ["audio", "text"],
-        voice,                 // chosen voice
+        voice,
         instructions: finalInstructions,
-        // Enable server-side VAD for push-to-talk turn-taking
+        // Server-side VAD for push-to-talk turn-taking
         turn_detection: {
           type: "server_vad",
           threshold: 0.5,
@@ -58,15 +66,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
 
     const data = await resp.json();
-    if (!resp.ok) {
-      // Pass through API error for easier debugging
-      return res.status(resp.status).json(data);
-    }
+    if (!resp.ok) return res.status(resp.status).json(data);
 
-    // Example shape includes: { client_secret: { value: "..." }, id: "...", ... }
-    // You can set short TTL headers if you like; these tokens are ephemeral.
     res.setHeader("Cache-Control", "no-store");
-    return res.status(200).json(data);
+    return res.status(200).json(data); // includes client_secret.value
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Unknown server error" });
   }
