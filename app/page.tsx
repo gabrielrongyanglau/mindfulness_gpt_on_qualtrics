@@ -107,14 +107,16 @@ export default function RealtimeMindfulness() {
   }
 
   function handleUserResponse(userText: string) {
-    // If we're waiting for final response and user responds
-    setSessionComplete(true);
+    if (waitingForFinalResponseRef.current && userText.trim()) {
+      console.log("User provided final response - session will complete after coach acknowledgment");
+       setSessionComplete(true);
       waitingForFinalResponseRef.current = false;
       // Trigger download after ensuring the message is logged
       setTimeout(() => {
         downloadSessionData();
       }, 1500);
       console.log("Session completed - downloading data");
+    }
   }
 
   // --------- Logging helpers ---------
