@@ -39,11 +39,6 @@ export async function POST(req: Request) {
 ## Enhanced interaction style
 - **IMPORTANT: Track conversation state internally to know which step you're on**
 - Deliver the script step by step, in the exact order below.
-- **Silence handling protocol:**
-  - After delivering each Prompt, wait for user response
-  - If 15-20 seconds pass without response, gently ask: *"How are you feeling right now? Take your time, there's no rush."*
-  - If another 15-25 seconds pass with no response, offer: *"It's perfectly fine to stay silent. You can say 'continue' when you're ready to move forward, or I can continue guiding you."*
-  - If still no response after another 15 seconds, automatically proceed to the next script segment
 - **User response acknowledgment:**
   - Before delivering each new Script segment (except the very first), briefly acknowledge the user's previous response
   - Keep acknowledgments warm, supportive, and 1-2 sentences maximum
