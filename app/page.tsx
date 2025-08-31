@@ -1,5 +1,5 @@
 "use client";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 type Log = { who: "you" | "coach"; text: string };
 
@@ -14,18 +14,66 @@ export default function RealtimeMindfulness() {
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
 
-  // --- NEW: queue messages until data channel is open ---
+  // Data channel open + queuing
   const dcOpenRef = useRef(false);
   const outboundQueueRef = useRef<string[]>([]);
 
   // Local recording
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
+
+  // Speaking debounce (clears when no deltas for a bit)
   const speakDebounceRef = useRef<number | null>(null);
 
-  function append(who: Log["who"], text: string) {
-    if (!text) return;
-    setLogs(l => [...l, { who, text }]);
+  // Live streaming text plumbing (smooth single-line updates)
+  const assistantBufferRef = useRef<string>("");
+  const rafRef = useRef<number | null>(null);
+
+  // Autoscroll anchor
+  const logEndRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    logEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [logs]);
+
+  // ---------- Logging helpers ----------
+  function appendYouOnce(text: string) {
+    setLogs((L) => [...L, { who: "you", text }]);
+  }
+  function ensureCoachLine() {
+    setLogs((L) => {
+      if (L.length && L[L.length - 1].who === "coach") return L;
+      return [...L, { who: "coach", text: "" }];
+    });
+  }
+  function flushAssistantBuffer() {
+    const chunk = assistantBufferRef.current;
+    if (!chunk) return;
+    assistantBufferRef.current = "";
+    setLogs((L) => {
+      if (!L.length || L[L.length - 1].who !== "coach") {
+        return [...L, { who: "coach", text: chunk }];
+      }
+      const last = L[L.length - 1];
+      return [...L.slice(0, -1), { ...last, text: last.text + chunk }];
+    });
+    rafRef.current = null;
+  }
+  function queueAssistantDelta(delta: string) {
+    if (!delta) return;
+    ensureCoachLine();
+    assistantBufferRef.current += delta;
+    if (rafRef.current == null) {
+      rafRef.current = window.requestAnimationFrame(flushAssistantBuffer);
+    }
+  }
+  function finishAssistantTurn() {
+    if (rafRef.current != null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    flushAssistantBuffer();
+    // Optional: visual spacer after the coach finishes
+    setLogs((L) => [...L, { who: "coach", text: "" }]);
   }
 
   function markAssistantSpeaking() {
@@ -39,7 +87,6 @@ export default function RealtimeMindfulness() {
       speakDebounceRef.current = null;
     }, 800);
   }
-
   function clearSpeakingDebounce() {
     if (speakDebounceRef.current) {
       window.clearTimeout(speakDebounceRef.current);
@@ -47,7 +94,50 @@ export default function RealtimeMindfulness() {
     }
   }
 
-  // --- NEW: safe sender that queues until DC is open ---
+  // ---------- Robust realtime event parsers ----------
+  function extractAssistantDelta(msg: any): string | null {
+    // flat delta
+    if (typeof msg?.delta === "string") return msg.delta;
+    // { delta: { text: "..." } }
+    const d = msg?.delta;
+    if (d && typeof d.text === "string") return d.text;
+    // { delta: { content: [{ text: "..." }] } }
+    const dc = d?.content;
+    if (Array.isArray(dc)) {
+      for (const c of dc) if (typeof c?.text === "string") return c.text;
+    }
+    // Some older snapshots: { text: "..." }
+    if (typeof msg?.text === "string") return msg.text;
+    return null;
+  }
+  function extractAssistantFinal(msg: any): string | null {
+    // Preferred: response.output_text = [{ content: "..." }, ...]
+    const blocks = msg?.response?.output_text;
+    if (Array.isArray(blocks)) {
+      const full = blocks.map((b: any) => b?.content ?? "").join("");
+      if (full.trim()) return full;
+    }
+    // Newer nested: response.output[].content[].text or .content
+    const out = msg?.response?.output;
+    if (Array.isArray(out)) {
+      const parts: string[] = [];
+      for (const block of out) {
+        const content = block?.content;
+        if (Array.isArray(content)) {
+          for (const c of content) {
+            if (typeof c?.text === "string") parts.push(c.text);
+            else if (typeof c?.content === "string") parts.push(c.content);
+          }
+        }
+      }
+      const joined = parts.join("");
+      if (joined.trim()) return joined;
+    }
+    if (typeof msg?.text === "string" && msg.text.trim()) return msg.text.trim();
+    return null;
+  }
+
+  // ---------- Safe sender (queues until DC really open) ----------
   function sendRealtime(event: any) {
     const s = JSON.stringify(event);
     const dc = dcRef.current;
@@ -58,6 +148,7 @@ export default function RealtimeMindfulness() {
     }
   }
 
+  // ---------- Connect / Disconnect ----------
   async function connect() {
     if (connecting || connected) return;
     setConnecting(true);
@@ -68,6 +159,7 @@ export default function RealtimeMindfulness() {
       const token: string = client_secret?.value;
       if (!token) throw new Error("Missing ephemeral token");
 
+      // WebRTC (receive-only audio)
       const pc = new RTCPeerConnection();
       pcRef.current = pc;
       pc.addTransceiver("audio", { direction: "recvonly" });
@@ -78,41 +170,76 @@ export default function RealtimeMindfulness() {
         remote.play().catch(() => {});
       };
 
+      // Data channel for events
       const dc = pc.createDataChannel("oai-events");
       dcRef.current = dc;
       dcOpenRef.current = false;
+      outboundQueueRef.current = [];
 
       dc.onopen = () => {
         dcOpenRef.current = true;
-        // flush queued messages
+        // Flush any queued messages
         for (const m of outboundQueueRef.current) dc.send(m);
         outboundQueueRef.current = [];
       };
 
-      dc.onmessage = (ev) => {
-        // Some servers may send plain strings
-        if (typeof ev.data === "string") {
-          try {
-            const msg = JSON.parse(ev.data);
-            handleRealtimeEvent(msg);
-          } catch {
-            // Fallback: append raw string
-            append("coach", ev.data);
-          }
-        } else {
-          // If it's a Blob/ArrayBuffer, try to read as text
-          if (ev.data?.text) {
-            (ev.data as Blob).text().then(t => {
-              try { handleRealtimeEvent(JSON.parse(t)); }
-              catch { append("coach", t); }
-            }).catch(() => {});
-          }
+      dc.onmessage = async (ev) => {
+        // Normalize payload to string
+        let raw: string;
+        if (typeof ev.data === "string") raw = ev.data;
+        else if (ev.data?.text) raw = await (ev.data as Blob).text();
+        else return;
+
+        let msg: any;
+        try { msg = JSON.parse(raw); } catch {
+          // Unknown non-JSON string; show it anyway
+          queueAssistantDelta(raw);
+          return;
         }
+
+        const t: string = String(msg.type || "");
+
+        // STREAMING TEXT (deltas)
+        if (
+          t.includes("response.output_text") ||
+          t.includes("response.text") ||
+          t === "response.delta"
+        ) {
+          const delta = extractAssistantDelta(msg);
+          if (delta) {
+            queueAssistantDelta(delta);  // live, same coach line
+            markAssistantSpeaking();
+          }
+          return;
+        }
+
+        // AUDIO deltas → just mark speaking
+        if (
+          t.includes("response.output_audio.delta") ||
+          t.includes("response.audio.delta") ||
+          t.includes("response.speech.delta")
+        ) {
+          markAssistantSpeaking();
+          return;
+        }
+
+        // COMPLETED → flush + ensure final compiled text shows
+        if (t === "response.completed") {
+          const finalText = extractAssistantFinal(msg);
+          if (finalText) queueAssistantDelta(finalText);
+          setAssistantSpeaking(false);
+          clearSpeakingDebounce();
+          finishAssistantTurn();
+          return;
+        }
+
+        // Uncomment to debug unknown events:
+        // console.log("Unhandled", t, msg);
       };
 
+      // Offer (recv-only) + wait for ICE complete
       const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
       await pc.setLocalDescription(offer);
-
       await new Promise<void>((resolve) => {
         if (pc.iceGatheringState === "complete") return resolve();
         const onIce = () => {
@@ -124,6 +251,7 @@ export default function RealtimeMindfulness() {
         pc.addEventListener("icegatheringstatechange", onIce);
       });
 
+      // Send SDP to OpenAI
       const resp = await fetch("https://api.openai.com/v1/realtime", {
         method: "POST",
         body: pc.localDescription!.sdp!,
@@ -138,7 +266,8 @@ export default function RealtimeMindfulness() {
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
 
       setConnected(true);
-      append("coach", "Hi — I’m here. Tap Speak, share your thought, then Stop to send it.");
+      queueAssistantDelta("Hi — I’m here. Tap Speak, share your thought, then Stop to send it.");
+      finishAssistantTurn();
     } catch (e: any) {
       alert(e?.message || "Failed to connect.");
       console.error(e);
@@ -148,56 +277,15 @@ export default function RealtimeMindfulness() {
     }
   }
 
-  function handleRealtimeEvent(msg: any) {
-    const t: string = String(msg.type || "");
-
-    // Streaming text
-    if ((t.includes("response.output_text") || t.includes("response.text")) && msg.delta) {
-      append("coach", msg.delta);
-      markAssistantSpeaking();
-      return;
-    }
-
-    // Final text chunk (done)
-    if ((t.includes("response.output_text.done") || t.includes("response.text.done")) && msg.text) {
-      append("coach", msg.text);
-      markAssistantSpeaking();
-      return;
-    }
-
-    // Audio deltas → mark speaking
-    if (
-      t.includes("response.output_audio.delta") ||
-      t.includes("response.audio.delta") ||
-      t.includes("response.speech.delta")
-    ) {
-      markAssistantSpeaking();
-      return;
-    }
-
-    // Completed → compile final text if present
-    if (t === "response.completed") {
-      const blocks = msg?.response?.output_text;
-      if (Array.isArray(blocks)) {
-        const finalFull = blocks.map((b: any) => b?.content || "").join("").trim();
-        if (finalFull) append("coach", finalFull);
-      }
-      setAssistantSpeaking(false);
-      clearSpeakingDebounce();
-      append("coach", ""); // optional separator
-    }
-  }
-
   async function disconnect() {
+    // stop recording if active
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       mediaRecorderRef.current.stop();
     }
     setRecording(false);
     setAssistantSpeaking(false);
-    if (speakDebounceRef.current) {
-      window.clearTimeout(speakDebounceRef.current);
-      speakDebounceRef.current = null;
-    }
+    clearSpeakingDebounce();
+
     outboundQueueRef.current = [];
     dcOpenRef.current = false;
 
@@ -207,7 +295,7 @@ export default function RealtimeMindfulness() {
     setConnected(false);
   }
 
-  // --- Record locally → transcribe → send once ---
+  // ---------- One-turn recording: record → transcribe → send ----------
   async function startRecording() {
     const mic = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -224,7 +312,7 @@ export default function RealtimeMindfulness() {
       try {
         const blob = new Blob(chunksRef.current, { type: "audio/webm" });
 
-        // Transcribe once (force English if needed on server)
+        // Transcribe whole utterance (your /api/transcribe can force English via language="en")
         const fd = new FormData();
         fd.append("audio", blob, "turn.webm");
         const res = await fetch("/api/transcribe", { method: "POST", body: fd });
@@ -232,19 +320,24 @@ export default function RealtimeMindfulness() {
         const { text } = await res.json();
         const userText = (text || "").trim();
 
-        // Log the whole turn
-        append("you", userText || "[Unintelligible / empty]");
+        // Show user's message as one line
+        appendYouOnce(userText || "[Unintelligible / empty]");
 
-        // Send to Realtime: ensure DC is open (queue if not yet open)
+        // Ask the model to answer (queue if DC not open yet)
         if (userText) {
+          // Show an empty coach line immediately for live captions
+          ensureCoachLine();
+          setAssistantSpeaking(true);
+
+          // Send the user text, then instruct it to respond (audio+text)
           sendRealtime({ type: "input_text", text: userText });
           sendRealtime({ type: "response.create", response: { modalities: ["audio", "text"] } });
         }
       } catch (err) {
         console.error(err);
-        append("you", "[Transcription failed]");
+        appendYouOnce("[Transcription failed]");
       } finally {
-        try { mediaRecorderRef.current?.stream?.getTracks()?.forEach(t => t.stop()); } catch {}
+        try { mediaRecorderRef.current?.stream?.getTracks()?.forEach((t) => t.stop()); } catch {}
         mediaRecorderRef.current = null;
       }
     };
@@ -255,9 +348,7 @@ export default function RealtimeMindfulness() {
 
   function stopRecording() {
     if (!mediaRecorderRef.current) return;
-    if (mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
-    }
+    if (mediaRecorderRef.current.state !== "inactive") mediaRecorderRef.current.stop();
     setRecording(false);
   }
 
@@ -266,12 +357,13 @@ export default function RealtimeMindfulness() {
     recording ? stopRecording() : startRecording();
   }
 
+  // ---------- UI ----------
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex items-center justify-center p-6">
       <div className="w-full max-w-3xl">
         <h1 className="text-2xl md:text-3xl font-semibold mb-2">Mindfulness — One-Turn Voice</h1>
         <p className="opacity-80 mb-4">
-          Connect, then Speak → Stop to send each thought as a single message. The coach replies with voice and text.
+          Connect, then Speak → Stop to send each thought as a single message. The coach replies with voice and live captions.
         </p>
 
         <div className="flex flex-wrap gap-3 mb-4 items-center">
@@ -311,16 +403,19 @@ export default function RealtimeMindfulness() {
           )}
         </div>
 
-        {/* Logs */}
+        {/* Logs (both You + Coach appear here; coach streams live) */}
         <div className="rounded-2xl border border-neutral-800 bg-neutral-900/40 backdrop-blur p-4 space-y-2 max-h-[60vh] overflow-y-auto">
           {logs.length === 0 && (
-            <p className="opacity-60">After Stop, your whole utterance shows as one line, then the coach’s reply appears.</p>
+            <p className="opacity-60">
+              After Stop, your whole utterance shows as one line. The coach’s reply streams here live as it speaks.
+            </p>
           )}
           {logs.map((l, i) => (
             <div key={i} className={`text-sm leading-relaxed ${l.who === "you" ? "text-emerald-300" : "text-cyan-300"}`}>
               <b className="opacity-80">{l.who === "you" ? "You" : "Coach"}:</b> {l.text}
             </div>
           ))}
+          <div ref={logEndRef} />
         </div>
 
         <audio ref={remoteAudioRef} autoPlay playsInline />
@@ -329,3 +424,4 @@ export default function RealtimeMindfulness() {
     </div>
   );
 }
+
