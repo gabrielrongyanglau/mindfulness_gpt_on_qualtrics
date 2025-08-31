@@ -612,34 +612,13 @@ export default function RealtimeMindfulness() {
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col p-6">
-      <div className="flex justify-between items-start mb-6">
-        <div className="flex-1" />
-        <div className="text-center flex-1">
-          <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
-            AI Mindfulness Coach
-          </h1>
-          <p className="text-neutral-400 text-lg">
-            Mindfulness anywhere, anytime. Powered by ChatGPT.
-          </p>
-        </div>
-        <div className="flex-1 flex justify-end">
-          {!connected ? (
-            <button
-              onClick={connect}
-              disabled={connecting}
-              className="px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-500/50 text-black font-semibold shadow-lg transition-colors"
-            >
-              {connecting ? "Connecting..." : "🎙️ Connect & Start"}
-            </button>
-          ) : (
-            <button
-              onClick={disconnect}
-              className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-medium shadow transition-colors"
-            >
-              📞 Disconnect
-            </button>
-          )}
-        </div>
+      <div className="text-center mb-6">
+        <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
+          AI Mindfulness Coach
+        </h1>
+        <p className="text-neutral-400 text-lg">
+          Mindfulness anywhere, anytime. Powered by ChatGPT.
+        </p>
       </div>
 
       <div className="flex-1 flex flex-col items-center justify-center">
@@ -732,7 +711,26 @@ export default function RealtimeMindfulness() {
       </div>
 
       <div className="mt-6 flex flex-col items-center gap-4">
-        <div className="flex items-center gap-4">
+        <div className="w-full max-w-4xl flex justify-between items-center">
+          <div>
+            {!connected ? (
+              <button
+                onClick={connect}
+                disabled={connecting}
+                className="px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-500/50 text-black font-semibold shadow-lg transition-colors"
+              >
+                {connecting ? "Connecting..." : "🎙️ Connect & Start"}
+              </button>
+            ) : (
+              <button
+                onClick={disconnect}
+                className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-medium shadow transition-colors"
+              >
+                📞 Disconnect
+              </button>
+            )}
+          </div>
+          
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-800 text-sm">
             <div className={`w-2 h-2 rounded-full ${connected ? 'bg-green-400' : 'bg-red-400'}`} />
             <span className="text-neutral-400">
@@ -745,15 +743,19 @@ export default function RealtimeMindfulness() {
             )}
           </div>
           
-          {logs.length > 0 && (
-            <button
-              onClick={handleManualDownload}
-              className="px-4 py-2 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-medium shadow transition-colors"
-              title="Download session data as JSON"
-            >
-              💾 Download Session
-            </button>
-          )}
+          <div>
+            {logs.length > 0 ? (
+              <button
+                onClick={handleManualDownload}
+                className="px-4 py-2 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-medium shadow transition-colors"
+                title="Download session data as JSON"
+              >
+                💾 Download Session
+              </button>
+            ) : (
+              <div className="w-[156px]"></div>
+            )}
+          </div>
         </div>
         
         <footer className="text-xs text-neutral-500 text-center">
