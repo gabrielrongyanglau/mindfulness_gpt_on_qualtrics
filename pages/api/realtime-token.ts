@@ -2,8 +2,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 
 type ReqBody = {
-  instructions?: string;   // optional freeform instructions
-  preset?: "mindfulness" | "mindwandering"; // optional server presets
+  instructions?: string;   // optional override from client
   voice?: string;          // e.g., "alloy"
   model?: string;          // e.g., "gpt-4o-realtime-preview"
 };
@@ -24,23 +23,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) return res.status(500).json({ error: "Missing OPENAI_API_KEY on server" });
+  if (!apiKey) {
+    return res.status(500).json({ error: "Missing OPENAI_API_KEY on server" });
+  }
 
   try {
     const {
       instructions,
-      preset,
       voice = "alloy",
       model = "gpt-4o-realtime-preview",
     } = (req.body || {}) as ReqBody;
 
-    // Choose instructions priority: preset -> client instructions -> default
+    // Use client-provided instructions if sent, otherwise fall back to mindfulness default
     const base =
-      (preset && PRESETS[preset]) ||
       instructions ||
       "You are a warm, steady mindfulness guide. Give short, concrete audio cues and wait for the user to speak.";
 
-    // Hard-append enforcement so all replies are Standard English
+    // Enforce Standard English rule
     const finalInstructions =
       `${base}\n\nIMPORTANT: Reply only in clear, concise Standard English. Do not use slang, dialects, or non-standard grammar.`.trim();
 
@@ -55,7 +54,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         modalities: ["audio", "text"],
         voice,
         instructions: finalInstructions,
-        // Server-side VAD for push-to-talk turn-taking
+        // Enable server-side VAD for push-to-talk turn-taking
         turn_detection: {
           type: "server_vad",
           threshold: 0.5,
@@ -66,7 +65,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
 
     const data = await resp.json();
-    if (!resp.ok) return res.status(resp.status).json(data);
+    if (!resp.ok) {
+      return res.status(resp.status).json(data);
+    }
 
     res.setHeader("Cache-Control", "no-store");
     return res.status(200).json(data); // includes client_secret.value
