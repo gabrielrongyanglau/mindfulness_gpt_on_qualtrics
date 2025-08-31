@@ -18,7 +18,7 @@ export default function RealtimeMindfulness() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
 
-  // Simple inactivity debounce for assistantSpeaking
+  // Debounce “assistant speaking” if deltas stop briefly
   const speakDebounceRef = useRef<number | null>(null);
 
   function append(who: Log["who"], text: string) {
@@ -38,24 +38,11 @@ export default function RealtimeMindfulness() {
     }, 800);
   }
 
-  // Extract final assistant text if it only arrives on "response.completed"
-  function extractFinalAssistantText(msg: any): string | null {
-    const blocks = msg?.response?.output_text;
-    if (Array.isArray(blocks) && typeof blocks[0]?.content === "string" && blocks[0].content.trim()) {
-      return blocks[0].content;
+  function clearSpeakingDebounce() {
+    if (speakDebounceRef.current) {
+      window.clearTimeout(speakDebounceRef.current);
+      speakDebounceRef.current = null;
     }
-    const out = msg?.response?.output;
-    if (Array.isArray(out)) {
-      const texts: string[] = [];
-      for (const block of out) {
-        for (const c of block?.content ?? []) {
-          if (typeof c?.text === "string") texts.push(c.text);
-        }
-      }
-      const joined = texts.join("");
-      if (joined.trim()) return joined;
-    }
-    return null;
   }
 
   async function connect() {
@@ -89,18 +76,21 @@ export default function RealtimeMindfulness() {
         try { msg = JSON.parse(ev.data); } catch { return; }
         const t: string = String(msg.type || "");
 
-        // ASSISTANT text deltas
+        // ---- Assistant streaming text (deltas) ----
         if ((t.includes("response.output_text") || t.includes("response.text")) && msg.delta) {
           append("coach", msg.delta);
           markAssistantSpeaking();
           return;
         }
+
+        // ---- Assistant final text chunks (done events) ----
         if ((t.includes("response.output_text.done") || t.includes("response.text.done")) && msg.text) {
           append("coach", msg.text);
           markAssistantSpeaking();
           return;
         }
-        // ASSISTANT audio deltas (names vary by snapshot)
+
+        // ---- Assistant audio deltas (names vary by snapshot) ----
         if (
           t.includes("response.output_audio.delta") ||
           t.includes("response.audio.delta") ||
@@ -109,16 +99,19 @@ export default function RealtimeMindfulness() {
           markAssistantSpeaking();
           return;
         }
-        // TURN COMPLETE — some snapshots send final text only here
+
+        // ---- Response completed: compile & log final text too ----
         if (t === "response.completed") {
-          const finalText = extractFinalAssistantText(msg);
-          if (finalText) append("coach", finalText);
-          setAssistantSpeaking(false);
-          if (speakDebounceRef.current) {
-            window.clearTimeout(speakDebounceRef.current);
-            speakDebounceRef.current = null;
+          // Prefer compiled final text if present
+          const blocks = msg?.response?.output_text;
+          if (Array.isArray(blocks)) {
+            const finalFull = blocks.map((b: any) => b?.content || "").join("").trim();
+            if (finalFull) append("coach", finalFull);
           }
-          append("coach", ""); // optional visual separator
+          setAssistantSpeaking(false);
+          clearSpeakingDebounce();
+          append("coach", ""); // optional blank separator
+          return;
         }
       };
 
@@ -151,7 +144,7 @@ export default function RealtimeMindfulness() {
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
 
       setConnected(true);
-      append("coach", "Hi — I’m here with you. Tap Speak, share your thought, then Stop to send it.");
+      append("coach", "Hi — I’m here. Tap Speak, share your thought, then Stop to send it.");
     } catch (e: any) {
       alert(e?.message || "Failed to connect.");
       console.error(e);
@@ -168,10 +161,7 @@ export default function RealtimeMindfulness() {
     }
     setRecording(false);
     setAssistantSpeaking(false);
-    if (speakDebounceRef.current) {
-      window.clearTimeout(speakDebounceRef.current);
-      speakDebounceRef.current = null;
-    }
+    clearSpeakingDebounce();
 
     const pc = pcRef.current;
     if (pc) pc.close();
@@ -191,11 +181,12 @@ export default function RealtimeMindfulness() {
     mr.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
     };
+
     mr.onstop = async () => {
       try {
         const blob = new Blob(chunksRef.current, { type: "audio/webm" });
 
-        // 1) Transcribe once as a single utterance
+        // 1) Transcribe the whole utterance
         const fd = new FormData();
         fd.append("audio", blob, "turn.webm");
         const res = await fetch("/api/transcribe", { method: "POST", body: fd });
@@ -206,11 +197,17 @@ export default function RealtimeMindfulness() {
         // 2) Log the whole turn once
         append("you", userText || "[Unintelligible / empty]");
 
-        // 3) Send to Realtime in one shot
+        // 3) Send to Realtime: input_text THEN response.create (triggers audio + text)
         if (userText) {
           const dc = dcRef.current;
           if (dc && dc.readyState === "open") {
             dc.send(JSON.stringify({ type: "input_text", text: userText }));
+            dc.send(
+              JSON.stringify({
+                type: "response.create",
+                response: { modalities: ["audio", "text"] },
+              })
+            );
           }
         }
       } catch (err) {
