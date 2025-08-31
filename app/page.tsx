@@ -188,29 +188,9 @@ export default function RealtimeMindfulness() {
           ))}
         </div>
 
-        {/* Optional text box to send messages that interrupt the model mid-utterance */}
-        <form
-          className="mt-3 flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const fd = new FormData(e.currentTarget as HTMLFormElement);
-            const t = String(fd.get("t") || "");
-            if (t.trim()) sendText(t.trim());
-            (e.currentTarget as HTMLFormElement).reset();
-          }}
-        >
-          <input
-            name="t"
-            placeholder="(Optional) Type to interrupt with text…"
-            className="flex-1 bg-neutral-900 border border-neutral-700 rounded px-3 py-2 text-sm"
-            autoComplete="off"
-          />
-          <button className="px-3 py-2 rounded-lg bg-neutral-800 border border-neutral-700">Send</button>
-        </form>
-
         <audio ref={remoteAudioRef} autoPlay playsInline />
         <footer className="text-xs opacity-60 mt-4">
-          Built on OpenAI Realtime WebRTC. No permanent storage; audio is streamed only.
+          For research purposes only.
         </footer>
       </div>
     </div>
