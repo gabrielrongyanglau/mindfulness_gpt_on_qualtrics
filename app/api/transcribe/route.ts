@@ -16,7 +16,7 @@ export async function POST(req: Request) {
 
     const r = await fetch("https://api.openai.com/v1/audio/transcriptions", {
       method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` }, // ← do NOT set Content-Type; fetch handles it
+      headers: { Authorization: `Bearer ${apiKey}` }, // fetch sets multipart boundary automatically
       body: fd,
     });
 
