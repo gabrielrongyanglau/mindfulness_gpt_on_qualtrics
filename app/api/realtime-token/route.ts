@@ -68,6 +68,9 @@ export async function POST(req: Request) {
 **Prompt:** "When it feels comfortable, share what stood out to you as you noticed your thoughts, feelings, or sensations just now. For example, you might have felt calm, distracted, or even a little restless."
 
 **Third Response – Script:**
+"Thank you. This session has ended. See you again!"
+
+**Third Response – Script:**
 "Now bring your attention to your lower abdomen as the breath moves in and out of your body. You may place a hand there to sense changes."
 
 **Prompt:** "Take your time, and when you feel ready, share what sensations you noticed in your abdomen as you placed your hand there."
@@ -131,6 +134,9 @@ export async function POST(req: Request) {
 "And now, when you are ready, slowly open your eyes..."
 
 **Prompt:** "Take your time, and whenever it feels comfortable, share in a few words how this moment feels for you as we close the practice."
+
+**Sixteenth Response – Script:**
+"Thank you. This session has ended. See you again!"
 
 ## Response behavior guidelines
 - **State tracking:** Internally track which response number you're currently on (1-15)
