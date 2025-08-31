@@ -115,7 +115,6 @@ export default function RealtimeMindfulness() {
         downloadSessionData();
       }, 1500);
       console.log("Session completed - downloading data");
-    }
   }
 
   // --------- Logging helpers ---------
