@@ -9,6 +9,7 @@ export default function RealtimeMindfulness() {
   const [recording, setRecording] = useState(false);
   const [assistantSpeaking, setAssistantSpeaking] = useState(false);
   const [logs, setLogs] = useState<Log[]>([]);
+  const [sessionComplete, setSessionComplete] = useState(false);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -30,11 +31,61 @@ export default function RealtimeMindfulness() {
   const assistantBufferRef = useRef<string>("");
   const rafRef = useRef<number | null>(null);
 
+  // Session tracking
+  const sessionStartTimeRef = useRef<Date | null>(null);
+
   // Autoscroll
   const logEndRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
+
+  // --------- Session completion detection and download ---------
+  function downloadSessionData() {
+    if (logs.length === 0) return;
+
+    const sessionData = {
+      sessionInfo: {
+        startTime: sessionStartTimeRef.current?.toISOString(),
+        endTime: new Date().toISOString(),
+        duration: sessionStartTimeRef.current 
+          ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
+          : null,
+        totalMessages: logs.length
+      },
+      conversation: logs.map(log => ({
+        speaker: log.who === "you" ? "participant" : "coach",
+        message: log.text,
+        timestamp: log.timestamp.toISOString(),
+        timeFromStart: sessionStartTimeRef.current 
+          ? Math.round((log.timestamp.getTime() - sessionStartTimeRef.current.getTime()) / 1000)
+          : null
+      })),
+      metadata: {
+        exportedAt: new Date().toISOString(),
+        sessionType: "mindfulness_coaching",
+        version: "1.0"
+      }
+    };
+
+    const jsonString = JSON.stringify(sessionData, null, 2);
+    const blob = new Blob([jsonString], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `mindfulness-session-${timestamp}.json`;
+    
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    
+    // Show confirmation
+    alert(`Session data downloaded as ${filename}`);
+  }
 
   // --------- Logging helpers ---------
   function appendYou(text: string) {
@@ -286,6 +337,13 @@ export default function RealtimeMindfulness() {
         const finalText = extractAssistantFinal(msg);
         if (finalText) {
           queueAssistantDelta(finalText);
+          
+          // Check for session completion signal
+          if (finalText.includes("SESSION_COMPLETE")) {
+            setSessionComplete(true);
+            // Trigger download after a short delay to ensure the message is logged
+            setTimeout(downloadSessionData, 1000);
+          }
         }
         setAssistantSpeaking(false);
         clearTurnTimers();
@@ -384,6 +442,10 @@ export default function RealtimeMindfulness() {
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
 
       setConnected(true);
+      setSessionComplete(false);
+      
+      // Set session start time
+      sessionStartTimeRef.current = new Date();
       
       // Add welcome message
       queueAssistantDelta("Hi! I'm your mindfulness coach. Tap 'Speak' to share your thoughts, then 'Stop' to send your message.");
@@ -518,10 +580,21 @@ export default function RealtimeMindfulness() {
 
   function clearLogs() {
     setLogs([]);
+    setSessionComplete(false);
+    sessionStartTimeRef.current = null;
   }
 
   function formatTime(date: Date) {
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  // Manual download function for user
+  function handleManualDownload() {
+    if (logs.length === 0) {
+      alert("No conversation data to download yet.");
+      return;
+    }
+    downloadSessionData();
   }
 
   // ---------- UI ----------
@@ -553,7 +626,7 @@ export default function RealtimeMindfulness() {
                 onClick={disconnect}
                 className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-medium shadow transition-colors"
               >
-                📞 Disconnect
+                Disconnect
               </button>
 
               <button
@@ -575,9 +648,29 @@ export default function RealtimeMindfulness() {
                   : "🎙️ Speak"
                 }
               </button>
+
+              {logs.length > 0 && (
+                <button
+                  onClick={handleManualDownload}
+                  className="px-4 py-2 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-medium shadow transition-colors"
+                  title="Download session data as JSON"
+                >
+                  💾 Download Session
+                </button>
+              )}
             </>
           )}
         </div>
+
+        {/* Session completion indicator */}
+        {sessionComplete && (
+          <div className="text-center mb-4">
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-green-500/10 border border-green-500/20">
+              <div className="w-2 h-2 bg-green-400 rounded-full" />
+              <span className="text-green-300 text-sm font-medium">Session completed! Data has been downloaded.</span>
+            </div>
+          </div>
+        )}
 
         {/* Speaking indicator */}
         {assistantSpeaking && (
@@ -642,6 +735,11 @@ export default function RealtimeMindfulness() {
             <span className="text-neutral-400">
               {connected ? 'Connected' : 'Disconnected'}
             </span>
+            {sessionStartTimeRef.current && connected && (
+              <span className="text-neutral-500 ml-2">
+                | Session: {Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 60000)}m
+              </span>
+            )}
           </div>
         </div>
 
@@ -649,7 +747,7 @@ export default function RealtimeMindfulness() {
         <audio ref={remoteAudioRef} autoPlay playsInline />
         
         <footer className="text-xs text-neutral-500 text-center mt-6">
-          Audio is processed locally and only sent when you stop recording.
+          Audio is processed locally and only sent when you stop recording. Session data will be downloaded automatically when the session completes.
         </footer>
       </div>
     </div>
