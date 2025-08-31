@@ -99,9 +99,7 @@ function checkForSessionCompletion(finalText: string) {
       setSessionComplete(true);
       waitingForFinalResponseRef.current = false;
       // Trigger download after ensuring all messages including final user response are logged
-      setTimeout(() => {
-        downloadSessionData();
-      }, 2000); // Increased delay to ensure all messages are captured
+      downloadSessionData();
       console.log("Session completed - downloading data");
     }
   }
