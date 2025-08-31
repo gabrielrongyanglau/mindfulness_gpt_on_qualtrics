@@ -1,4 +1,3 @@
-// app/api/realtime-token/route.ts
 export const runtime = "nodejs";
 
 export async function OPTIONS() {
@@ -29,18 +28,18 @@ export async function POST(req: Request) {
       body: JSON.stringify({
         model: body.model ?? "gpt-4o-realtime-preview-2024-12-17",
         modalities: ["audio", "text"],
-        voice: body.voice ?? "alloy",
+        voice: "alloy", // fixed voice (no UI selector)
         instructions:
           body.instructions ??
           "You are a compassionate mindfulness coach. Be validating, warm, and practical. Offer one short reflection, one mindful cue (breath/body anchor), and one tiny next step. Keep replies under 120 words. If user is distressed, respond gently and suggest grounding.",
-        // WebRTC: do NOT set input_audio_format
-        turn_detection: body.vad === "none" ? { type: "none" } : { type: "server_vad" },
 
-        // ✅ Enable live transcription of user speech (events on data channel)
+        // WebRTC: DO NOT set input_audio_format
+        turn_detection: { type: "server_vad" },
+
+        // Enable live transcripts of the user's speech (emits events on data channel)
         input_audio_transcription: {
-          model: "gpt-4o-transcribe", // or "gpt-4o-mini-transcribe"
-          // language: "en",          // optional
-          // prompt: "mindfulness context terms", // optional
+          model: "gpt-4o-transcribe" // or "gpt-4o-mini-transcribe"
+          // language: "en",
         },
       }),
     });
