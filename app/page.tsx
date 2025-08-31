@@ -9,7 +9,6 @@ export default function RealtimeMindfulness() {
   const [recording, setRecording] = useState(false);
   const [assistantSpeaking, setAssistantSpeaking] = useState(false);
   const [logs, setLogs] = useState<Log[]>([]);
-  const [debugLogs, setDebugLogs] = useState<string[]>([]); // Debug logs
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -37,25 +36,16 @@ export default function RealtimeMindfulness() {
     logEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
 
-  // Debug logging helper
-  const addDebugLog = (message: string) => {
-    console.log("[DEBUG]", message);
-    setDebugLogs(prev => [...prev.slice(-9), `${new Date().toLocaleTimeString()}: ${message}`]);
-  };
-
   // --------- Logging helpers ---------
   function appendYou(text: string) {
-    addDebugLog(`Adding user message: "${text}"`);
     setLogs((L) => [...L, { who: "you", text, timestamp: new Date() }]);
   }
 
   function ensureCoachLine() {
     setLogs((L) => {
       if (L.length && L[L.length - 1].who === "coach") {
-        addDebugLog("Coach line already exists");
         return L;
       } else {
-        addDebugLog("Creating new coach line");
         return [...L, { who: "coach", text: "", timestamp: new Date() }];
       }
     });
@@ -65,7 +55,6 @@ export default function RealtimeMindfulness() {
     const chunk = assistantBufferRef.current;
     if (!chunk) return;
     
-    addDebugLog(`Flushing assistant buffer: "${chunk}"`);
     assistantBufferRef.current = "";
     
     setLogs((L) => {
@@ -80,7 +69,6 @@ export default function RealtimeMindfulness() {
 
   function queueAssistantDelta(delta: string) {
     if (!delta) return;
-    addDebugLog(`Queueing assistant delta: "${delta}"`);
     ensureCoachLine();
     assistantBufferRef.current += delta;
     if (rafRef.current == null) {
@@ -89,7 +77,6 @@ export default function RealtimeMindfulness() {
   }
 
   function finishAssistantTurn() {
-    addDebugLog("Finishing assistant turn");
     if (rafRef.current != null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -99,24 +86,21 @@ export default function RealtimeMindfulness() {
 
   // --------- Speaking state helpers ---------
   function markAssistantSpeaking() {
-    addDebugLog("Assistant is speaking");
     setAssistantSpeaking(true);
     if (speakDebounceRef.current) clearTimeout(speakDebounceRef.current);
     speakDebounceRef.current = window.setTimeout(() => {
-      addDebugLog("Assistant stopped speaking (timeout)");
       setAssistantSpeaking(false);
       speakDebounceRef.current = null;
-    }, 2000);
+    }, 2000); // 2 second silence timeout
   }
 
   function startTurnWatchdog() {
     if (turnWatchdogRef.current) clearTimeout(turnWatchdogRef.current);
     turnWatchdogRef.current = window.setTimeout(() => {
-      addDebugLog("Turn watchdog timeout");
       setAssistantSpeaking(false);
       finishAssistantTurn();
       turnWatchdogRef.current = null;
-    }, 30000);
+    }, 30000); // 30 second maximum turn length
   }
 
   function clearTurnTimers() {
@@ -207,18 +191,15 @@ export default function RealtimeMindfulness() {
   // --------- Safe sender ---------
   function sendRealtime(event: any) {
     const s = JSON.stringify(event);
-    addDebugLog(`Sending: ${event.type}`);
     const dc = dcRef.current;
     if (dc && dc.readyState === "open" && dcOpenRef.current) {
       dc.send(s);
     } else {
-      addDebugLog("Queueing message (DC not ready)");
       outboundQueueRef.current.push(s);
     }
   }
 
   function bindDataChannel(dc: RTCDataChannel) {
-    addDebugLog(`Binding data channel: ${dc.label}`);
     if (dcRef.current && dcRef.current !== dc) {
       try { dcRef.current.close(); } catch {}
     }
@@ -226,7 +207,6 @@ export default function RealtimeMindfulness() {
     dcOpenRef.current = dc.readyState === "open";
 
     dc.onopen = () => {
-      addDebugLog("Data channel opened");
       dcOpenRef.current = true;
       // Send queued messages
       const queue = [...outboundQueueRef.current];
@@ -234,19 +214,17 @@ export default function RealtimeMindfulness() {
       for (const m of queue) {
         try {
           dc.send(m);
-          addDebugLog("Sent queued message");
         } catch (e) {
-          addDebugLog(`Failed to send queued message: ${e}`);
+          console.error("Failed to send queued message:", e);
         }
       }
     };
 
     dc.onerror = (err) => {
-      addDebugLog(`DataChannel error: ${err}`);
+      console.error("DataChannel error:", err);
     };
 
     dc.onclose = () => {
-      addDebugLog("Data channel closed");
       dcOpenRef.current = false;
     };
 
@@ -257,7 +235,6 @@ export default function RealtimeMindfulness() {
       } else if (ev.data instanceof Blob) {
         raw = await ev.data.text();
       } else {
-        addDebugLog("Unknown message format");
         return;
       }
 
@@ -265,25 +242,17 @@ export default function RealtimeMindfulness() {
       try { 
         msg = JSON.parse(raw); 
       } catch {
-        addDebugLog(`Raw text received: "${raw}"`);
         queueAssistantDelta(raw);
         return;
       }
 
       const eventType = String(msg.type || "unknown");
-      addDebugLog(`Received event: ${eventType}`);
 
-      // Log the full message for debugging
-      if (eventType.includes("response") || eventType.includes("delta")) {
-        addDebugLog(`Full message: ${JSON.stringify(msg, null, 2)}`);
-      }
-
-      // Handle different event types more comprehensively
+      // Handle different event types
       if (eventType === "response.output_text.delta" || 
           eventType === "response.text.delta" ||
           eventType === "response.delta") {
         const delta = extractAssistantDelta(msg);
-        addDebugLog(`Extracted delta: "${delta}"`);
         if (delta) {
           queueAssistantDelta(delta);
           markAssistantSpeaking();
@@ -294,7 +263,6 @@ export default function RealtimeMindfulness() {
       // Handle content deltas
       if (eventType === "response.content_part.delta") {
         const delta = extractAssistantDelta(msg);
-        addDebugLog(`Content part delta: "${delta}"`);
         if (delta) {
           queueAssistantDelta(delta);
           markAssistantSpeaking();
@@ -302,9 +270,10 @@ export default function RealtimeMindfulness() {
         return;
       }
 
-      // Handle audio deltas
+      // Handle audio deltas - mark as speaking
       if (eventType.includes("audio.delta") || 
-          eventType.includes("speech.delta")) {
+          eventType.includes("speech.delta") ||
+          eventType === "response.output_audio.delta") {
         markAssistantSpeaking();
         return;
       }
@@ -314,10 +283,8 @@ export default function RealtimeMindfulness() {
           eventType === "response.completed" ||
           eventType === "response.output_text.done" ||
           eventType === "response.output_item.done") {
-        addDebugLog("Response completed");
         const finalText = extractAssistantFinal(msg);
         if (finalText) {
-          addDebugLog(`Final text: "${finalText}"`);
           queueAssistantDelta(finalText);
         }
         setAssistantSpeaking(false);
@@ -328,17 +295,10 @@ export default function RealtimeMindfulness() {
 
       // Handle errors
       if (eventType === "error") {
-        addDebugLog(`API Error: ${JSON.stringify(msg.error)}`);
+        console.error("API Error:", msg.error);
+        setAssistantSpeaking(false);
+        clearTurnTimers();
       }
-
-      // Handle session updates
-      if (eventType === "session.updated") {
-        addDebugLog("Session updated");
-        return;
-      }
-
-      // Log unhandled events
-      addDebugLog(`Unhandled event: ${eventType}`);
     };
   }
 
@@ -346,7 +306,6 @@ export default function RealtimeMindfulness() {
   async function connect() {
     if (connecting || connected) return;
     setConnecting(true);
-    addDebugLog("Starting connection...");
 
     try {
       const tokenRes = await fetch("/api/realtime-token", { method: "POST" });
@@ -359,15 +318,12 @@ export default function RealtimeMindfulness() {
       const token: string = client_secret?.value;
       if (!token) throw new Error("Missing ephemeral token");
 
-      addDebugLog("Got token, creating peer connection...");
-
       const pc = new RTCPeerConnection({
         iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
       });
       pcRef.current = pc;
 
       pc.onconnectionstatechange = () => {
-        addDebugLog(`Connection state: ${pc.connectionState}`);
         if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
           disconnect();
         }
@@ -378,25 +334,23 @@ export default function RealtimeMindfulness() {
 
       // Handle remote audio
       pc.ontrack = (e) => {
-        addDebugLog("Received remote audio track");
         const el = remoteAudioRef.current!;
         el.srcObject = e.streams[0];
-        el.play().catch((err) => addDebugLog(`Audio play failed: ${err}`));
+        el.play().catch((err) => console.warn("Audio play failed:", err));
+        
+        // Track audio events to update speaking state
+        const track = e.track;
+        track.onended = () => setAssistantSpeaking(false);
       };
 
       // Handle data channels
-      pc.ondatachannel = (ev) => {
-        addDebugLog(`Received data channel: ${ev.channel.label}`);
-        bindDataChannel(ev.channel);
-      };
-      
+      pc.ondatachannel = (ev) => bindDataChannel(ev.channel);
       const dc = pc.createDataChannel("oai-events");
       bindDataChannel(dc);
 
       // Create offer
       const offer = await pc.createOffer({ offerToReceiveAudio: true });
       await pc.setLocalDescription(offer);
-      addDebugLog("Created offer, waiting for ICE...");
 
       // Wait for ICE gathering
       await new Promise<void>((resolve) => {
@@ -409,8 +363,6 @@ export default function RealtimeMindfulness() {
         };
         pc.addEventListener("icegatheringstatechange", onIce);
       });
-
-      addDebugLog("ICE gathering complete, sending to OpenAI...");
 
       // Send to OpenAI
       const resp = await fetch("https://api.openai.com/v1/realtime", {
@@ -432,15 +384,14 @@ export default function RealtimeMindfulness() {
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
 
       setConnected(true);
-      addDebugLog("Connected successfully!");
       
       // Add welcome message
       queueAssistantDelta("Hi! I'm your mindfulness coach. Tap 'Speak' to share your thoughts, then 'Stop' to send your message.");
       finishAssistantTurn();
 
     } catch (e: any) {
-      const errorMsg = e?.message || "Failed to connect";
-      addDebugLog(`Connection failed: ${errorMsg}`);
+      console.error("Connection error:", e);
+      alert(e?.message || "Failed to connect");
       await disconnect();
     } finally {
       setConnecting(false);
@@ -448,8 +399,6 @@ export default function RealtimeMindfulness() {
   }
 
   async function disconnect() {
-    addDebugLog("Disconnecting...");
-    
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       mediaRecorderRef.current.stop();
     }
@@ -472,13 +421,11 @@ export default function RealtimeMindfulness() {
     }
     
     setConnected(false);
-    addDebugLog("Disconnected");
   }
 
   // --------- Recording ---------
   async function startRecording() {
     try {
-      addDebugLog("Starting recording...");
       const mic = await navigator.mediaDevices.getUserMedia({
         audio: { 
           channelCount: 1, 
@@ -500,7 +447,6 @@ export default function RealtimeMindfulness() {
 
       mr.onstop = async () => {
         try {
-          addDebugLog("Processing recording...");
           const blob = new Blob(chunksRef.current, { type: "audio/webm" });
 
           const fd = new FormData();
@@ -514,7 +460,6 @@ export default function RealtimeMindfulness() {
           
           const { text } = await res.json();
           const userText = (text || "").trim();
-          addDebugLog(`Transcribed: "${userText}"`);
 
           appendYou(userText || "[No speech detected]");
 
@@ -540,7 +485,7 @@ export default function RealtimeMindfulness() {
             });
           }
         } catch (err: any) {
-          addDebugLog(`Recording processing error: ${err.message}`);
+          console.error("Recording processing error:", err);
           appendYou("[Recording processing failed]");
         } finally {
           try { 
@@ -552,15 +497,14 @@ export default function RealtimeMindfulness() {
 
       mr.start();
       setRecording(true);
-      addDebugLog("Recording started");
     } catch (err: any) {
-      addDebugLog(`Failed to start recording: ${err.message}`);
+      console.error("Failed to start recording:", err);
+      alert("Microphone access denied");
     }
   }
 
   function stopRecording() {
     if (!mediaRecorderRef.current) return;
-    addDebugLog("Stopping recording...");
     if (mediaRecorderRef.current.state !== "inactive") {
       mediaRecorderRef.current.stop();
     }
@@ -568,13 +512,12 @@ export default function RealtimeMindfulness() {
   }
 
   function toggleRecording() {
-    if (!connected) return;
+    if (!connected || assistantSpeaking) return; // Prevent recording when assistant is speaking
     recording ? stopRecording() : startRecording();
   }
 
   function clearLogs() {
     setLogs([]);
-    setDebugLogs([]);
   }
 
   function formatTime(date: Date) {
@@ -584,100 +527,144 @@ export default function RealtimeMindfulness() {
   // ---------- UI ----------
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex items-center justify-center p-6">
-      <div className="w-full max-w-6xl">
+      <div className="w-full max-w-4xl">
         <div className="text-center mb-6">
           <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
-            AI Mindfulness Coach (Debug Mode)
+            AI Mindfulness Coach
           </h1>
+          <p className="text-neutral-400 text-lg">
+            Voice-to-voice conversations with real-time transcription
+          </p>
         </div>
 
-        {/* Controls */}
+        {/* Connection Status & Controls */}
         <div className="flex flex-wrap gap-3 mb-6 items-center justify-center">
           {!connected ? (
             <button
               onClick={connect}
               disabled={connecting}
-              className="px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-500/50 text-black font-semibold"
+              className="px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-500/50 text-black font-semibold shadow-lg transition-colors"
             >
-              {connecting ? "Connecting..." : "🎙️ Connect"}
+              {connecting ? "Connecting..." : "🎙️ Connect & Start"}
             </button>
           ) : (
             <>
-              <button onClick={disconnect} className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white">
+              <button
+                onClick={disconnect}
+                className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-medium shadow transition-colors"
+              >
                 📞 Disconnect
               </button>
+
               <button
                 onClick={toggleRecording}
                 disabled={assistantSpeaking}
-                className={`px-6 py-3 rounded-2xl font-semibold ${
+                className={`px-6 py-3 rounded-2xl font-semibold shadow-lg transition-all ${
                   recording
-                    ? "bg-amber-500 text-black animate-pulse"
+                    ? "bg-amber-500 hover:bg-amber-600 text-black animate-pulse"
                     : assistantSpeaking
-                    ? "bg-neutral-700 text-neutral-400 cursor-not-allowed"
-                    : "bg-blue-600 text-white"
+                    ? "bg-neutral-700 text-neutral-400 cursor-not-allowed opacity-50"
+                    : "bg-blue-600 hover:bg-blue-700 text-white"
                 }`}
+                title={assistantSpeaking ? "Please wait for coach to finish speaking" : "Record your message"}
               >
-                {recording ? "🛑 Stop" : assistantSpeaking ? "🎧 Coach Speaking..." : "🎙️ Speak"}
+                {recording 
+                  ? "🛑 Stop Recording" 
+                  : assistantSpeaking 
+                  ? "🎧 Coach Speaking..." 
+                  : "🎙️ Speak"
+                }
               </button>
+
               {logs.length > 0 && (
-                <button onClick={clearLogs} className="px-4 py-2 rounded-2xl bg-neutral-700 text-neutral-300">
-                  🗑️ Clear
+                <button
+                  onClick={clearLogs}
+                  disabled={assistantSpeaking}
+                  className={`px-4 py-2 rounded-2xl font-medium transition-colors ${
+                    assistantSpeaking 
+                      ? "bg-neutral-800 text-neutral-500 cursor-not-allowed" 
+                      : "bg-neutral-700 hover:bg-neutral-600 text-neutral-300"
+                  }`}
+                >
+                  🗑️ Clear Chat
                 </button>
               )}
             </>
           )}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Conversation Log */}
-          <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 backdrop-blur-sm">
-            <div className="p-4 border-b border-neutral-800">
-              <h2 className="font-semibold text-lg">Conversation</h2>
-            </div>
-            <div className="p-4 space-y-4 max-h-[50vh] overflow-y-auto">
-              {logs.length === 0 && (
-                <p className="text-neutral-500 text-center py-8">
-                  {connected ? "Ready to chat!" : "Connect to begin"}
-                </p>
-              )}
-              {logs.map((log, i) => (
-                <div key={i} className={`flex flex-col space-y-2 ${log.who === "you" ? "items-end" : "items-start"}`}>
-                  <div className={`max-w-[80%] px-4 py-3 rounded-2xl ${
-                    log.who === "you" ? "bg-emerald-600 text-white" : "bg-neutral-800 text-cyan-200"
-                  }`}>
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="font-semibold text-sm">
-                        {log.who === "you" ? "You" : "🧘 Coach"}
-                      </span>
-                      <span className="text-xs opacity-70">{formatTime(log.timestamp)}</span>
-                    </div>
-                    <p className="leading-relaxed">{log.text || <span className="italic opacity-70">...</span>}</p>
-                  </div>
-                </div>
-              ))}
-              <div ref={logEndRef} />
+        {/* Speaking indicator */}
+        {assistantSpeaking && (
+          <div className="text-center mb-4">
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-cyan-500/10 border border-cyan-500/20">
+              <div className="w-2 h-2 bg-cyan-400 rounded-full animate-pulse" />
+              <span className="text-cyan-300 text-sm font-medium">Coach is speaking...</span>
             </div>
           </div>
+        )}
 
-          {/* Debug Log */}
-          <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 backdrop-blur-sm">
-            <div className="p-4 border-b border-neutral-800">
-              <h2 className="font-semibold text-lg">Debug Log</h2>
-            </div>
-            <div className="p-4 max-h-[50vh] overflow-y-auto">
-              {debugLogs.length === 0 && (
-                <p className="text-neutral-500">Debug messages will appear here...</p>
-              )}
-              {debugLogs.map((log, i) => (
-                <div key={i} className="text-xs text-neutral-400 font-mono mb-1">
-                  {log}
+        {/* Conversation Log */}
+        <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 backdrop-blur-sm shadow-2xl">
+          <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
+            {logs.length === 0 && (
+              <div className="text-center py-8">
+                <p className="text-neutral-500 text-lg">
+                  {connected 
+                    ? "Ready to chat! Click 'Speak' to start your conversation."
+                    : "Connect to begin your mindfulness session."
+                  }
+                </p>
+              </div>
+            )}
+            
+            {logs.map((log, i) => (
+              <div
+                key={i}
+                className={`flex flex-col space-y-2 ${
+                  log.who === "you" ? "items-end" : "items-start"
+                }`}
+              >
+                <div
+                  className={`max-w-[80%] px-4 py-3 rounded-2xl ${
+                    log.who === "you"
+                      ? "bg-emerald-600 text-white"
+                      : "bg-neutral-800 text-cyan-200"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="font-semibold text-sm">
+                      {log.who === "you" ? "You" : "🧘 Coach"}
+                    </span>
+                    <span className="text-xs opacity-70">
+                      {formatTime(log.timestamp)}
+                    </span>
+                  </div>
+                  <p className="leading-relaxed">
+                    {log.text || <span className="italic opacity-70">...</span>}
+                  </p>
                 </div>
-              ))}
-            </div>
+              </div>
+            ))}
+            <div ref={logEndRef} />
           </div>
         </div>
 
+        {/* Connection Status Indicator */}
+        <div className="mt-4 text-center">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-800 text-sm">
+            <div className={`w-2 h-2 rounded-full ${connected ? 'bg-green-400' : 'bg-red-400'}`} />
+            <span className="text-neutral-400">
+              {connected ? 'Connected' : 'Disconnected'}
+            </span>
+          </div>
+        </div>
+
+        {/* Hidden audio element */}
         <audio ref={remoteAudioRef} autoPlay playsInline />
+        
+        <footer className="text-xs text-neutral-500 text-center mt-6">
+          Audio is processed locally and only sent when you stop recording.
+        </footer>
       </div>
     </div>
   );
