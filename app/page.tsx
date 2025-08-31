@@ -91,7 +91,7 @@ export default function RealtimeMindfulness() {
 
   function checkForSessionCompletion(finalText: string) {
     // Check if coach sent the final closing message
-    if (finalText.includes("slowly open your eyes")) {
+    if (finalText.includes("session has ended")) {
       waitingForFinalResponseRef.current = true;
       console.log("Detected final prompt - waiting for user response");
     }
