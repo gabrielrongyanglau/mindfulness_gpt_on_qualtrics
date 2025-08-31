@@ -1,34 +1,73 @@
 // pages/api/realtime-token.ts
 import type { NextApiRequest, NextApiResponse } from "next";
 
+type ReqBody = {
+  instructions?: string;
+  voice?: string;
+  model?: string;
+};
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+  // --- CORS (so the iframe in Qualtrics can call this route) ---
+  if (req.method === "OPTIONS") {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    return res.status(204).end();
+  }
+
+  res.setHeader("Access-Control-Allow-Origin", "*");
+
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST, OPTIONS");
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    return res.status(500).json({ error: "Missing OPENAI_API_KEY on server" });
+  }
 
   try {
-    const { instructions, voice = "alloy", model = "gpt-4o-realtime-preview" } = req.body || {};
+    const { instructions, voice = "alloy", model = "gpt-4o-realtime-preview" } = (req.body || {}) as ReqBody;
 
-    const r = await fetch("https://api.openai.com/v1/realtime/sessions", {
+    // Basic sanity defaults (optional)
+    const finalInstructions =
+      instructions ??
+      "You are a warm, steady mindfulness guide. Give short, concrete audio cues and wait for the user to speak.";
+
+    const resp = await fetch("https://api.openai.com/v1/realtime/sessions", {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${process.env.OPENAI_API_KEY!}`,
+        Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        // Pick a current realtime model; you can A/B this from Qualtrics if needed.
         model,
         modalities: ["audio", "text"],
-        voice,                  // pick a voice once, log it as a condition
-        instructions,           // <-- your mindfulness SYSTEM PROMPT goes here
-        // Optional: server voice activity detection for turn-taking
-        // turn_detection: { type: "server_vad", threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 700 }
+        voice,                 // chosen voice
+        instructions: finalInstructions,
+        // Enable server-side VAD for push-to-talk turn-taking
+        turn_detection: {
+          type: "server_vad",
+          threshold: 0.5,
+          prefix_padding_ms: 300,
+          silence_duration_ms: 700,
+        },
       }),
     });
 
-    const data = await r.json();
-    if (!r.ok) return res.status(r.status).json(data);
-    // Returns { client_secret: { value: "..." }, id: "...", ... }
-    res.status(200).json(data);
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || "Unknown error" });
+    const data = await resp.json();
+    if (!resp.ok) {
+      // Pass through API error for easier debugging
+      return res.status(resp.status).json(data);
+    }
+
+    // Example shape includes: { client_secret: { value: "..." }, id: "...", ... }
+    // You can set short TTL headers if you like; these tokens are ephemeral.
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).json(data);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Unknown server error" });
   }
 }
