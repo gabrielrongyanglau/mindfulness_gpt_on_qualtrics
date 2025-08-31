@@ -33,8 +33,15 @@ export async function POST(req: Request) {
         instructions:
           body.instructions ??
           "You are a compassionate mindfulness coach. Be validating, warm, and practical. Offer one short reflection, one mindful cue (breath/body anchor), and one tiny next step. Keep replies under 120 words. If user is distressed, respond gently and suggest grounding.",
-        // ❌ Do NOT include input_audio_format for WebRTC sessions
+        // WebRTC: do NOT set input_audio_format
         turn_detection: body.vad === "none" ? { type: "none" } : { type: "server_vad" },
+
+        // ✅ Enable live transcription of user speech (events on data channel)
+        input_audio_transcription: {
+          model: "gpt-4o-transcribe", // or "gpt-4o-mini-transcribe"
+          // language: "en",          // optional
+          // prompt: "mindfulness context terms", // optional
+        },
       }),
     });
 
