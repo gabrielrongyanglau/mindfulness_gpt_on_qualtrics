@@ -171,21 +171,7 @@ export default function RealtimeMindfulness() {
               ⏹️ Disconnect
             </button>
           )}
-
-          <label className="text-sm opacity-80 flex items-center gap-2">
-            Voice:
-            <select
-              value={voice}
-              onChange={(e) => setVoice(e.target.value)}
-              className="bg-neutral-900 border border-neutral-700 rounded px-2 py-1"
-            >
-              <option value="alloy">Alloy</option>
-              <option value="amber">Amber</option>
-              <option value="coral">Coral</option>
-              <option value="echo">Echo</option>
-              <option value="verse">Verse</option>
-            </select>
-          </label>
+          
         </div>
 
         {/* Logs panel */}
