@@ -33,15 +33,13 @@ export default function RealtimeMindfulness() {
 
   // Session tracking
   const sessionStartTimeRef = useRef<Date | null>(null);
+  const waitingForFinalResponseRef = useRef(false);
 
   // Autoscroll
   const logEndRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
-
-  // Session completion tracking
-  const waitingForFinalResponseRef = useRef(false);
 
   // --------- Session completion detection and download ---------
   function downloadSessionData() {
@@ -170,7 +168,7 @@ export default function RealtimeMindfulness() {
     speakDebounceRef.current = window.setTimeout(() => {
       setAssistantSpeaking(false);
       speakDebounceRef.current = null;
-    }, 2000); // 2 second silence timeout
+    }, 2000);
   }
 
   function startTurnWatchdog() {
@@ -179,7 +177,7 @@ export default function RealtimeMindfulness() {
       setAssistantSpeaking(false);
       finishAssistantTurn();
       turnWatchdogRef.current = null;
-    }, 30000); // 30 second maximum turn length
+    }, 30000);
   }
 
   function clearTurnTimers() {
@@ -195,29 +193,24 @@ export default function RealtimeMindfulness() {
 
   // --------- Enhanced parsers for realtime events ---------
   function extractAssistantDelta(msg: any): string | null {
-    // Check for direct delta text
     if (typeof msg?.delta === "string" && msg.delta.trim()) {
       return msg.delta;
     }
     
-    // Check delta object with text
     if (msg?.delta && typeof msg.delta.text === "string" && msg.delta.text.trim()) {
       return msg.delta.text;
     }
     
-    // Check delta content array
     if (msg?.delta?.content && Array.isArray(msg.delta.content)) {
       for (const c of msg.delta.content) {
         if (typeof c?.text === "string" && c.text.trim()) return c.text;
       }
     }
 
-    // Check for direct text field
     if (typeof msg?.text === "string" && msg.text.trim()) {
       return msg.text;
     }
 
-    // Check content array at root level
     if (msg?.content && Array.isArray(msg.content)) {
       for (const c of msg.content) {
         if (typeof c?.text === "string" && c.text.trim()) return c.text;
@@ -228,7 +221,6 @@ export default function RealtimeMindfulness() {
   }
 
   function extractAssistantFinal(msg: any): string | null {
-    // Check for transcript in item.content array (for response.output_item.done)
     if (msg?.item?.content && Array.isArray(msg.item.content)) {
       for (const contentItem of msg.item.content) {
         if (typeof contentItem?.transcript === "string" && contentItem.transcript.trim()) {
@@ -237,7 +229,6 @@ export default function RealtimeMindfulness() {
       }
     }
 
-    // Try various response formats
     const paths = [
       msg?.response?.output_text,
       msg?.response?.output,
@@ -280,14 +271,17 @@ export default function RealtimeMindfulness() {
 
   function bindDataChannel(dc: RTCDataChannel) {
     if (dcRef.current && dcRef.current !== dc) {
-      try { dcRef.current.close(); } catch {}
+      try { 
+        dcRef.current.close(); 
+      } catch (e) {
+        console.error("Error closing data channel:", e);
+      }
     }
     dcRef.current = dc;
     dcOpenRef.current = dc.readyState === "open";
 
     dc.onopen = () => {
       dcOpenRef.current = true;
-      // Send queued messages
       const queue = [...outboundQueueRef.current];
       outboundQueueRef.current = [];
       for (const m of queue) {
@@ -320,14 +314,13 @@ export default function RealtimeMindfulness() {
       let msg: any;
       try { 
         msg = JSON.parse(raw); 
-      } catch {
+      } catch (e) {
         queueAssistantDelta(raw);
         return;
       }
 
       const eventType = String(msg.type || "unknown");
 
-      // Handle different event types
       if (eventType === "response.output_text.delta" || 
           eventType === "response.text.delta" ||
           eventType === "response.delta") {
@@ -339,7 +332,6 @@ export default function RealtimeMindfulness() {
         return;
       }
 
-      // Handle content deltas
       if (eventType === "response.content_part.delta") {
         const delta = extractAssistantDelta(msg);
         if (delta) {
@@ -349,7 +341,6 @@ export default function RealtimeMindfulness() {
         return;
       }
 
-      // Handle audio deltas - mark as speaking
       if (eventType.includes("audio.delta") || 
           eventType.includes("speech.delta") ||
           eventType === "response.output_audio.delta") {
@@ -357,7 +348,6 @@ export default function RealtimeMindfulness() {
         return;
       }
 
-      // Handle completion - now handle response.output_item.done
       if (eventType === "response.done" || 
           eventType === "response.completed" ||
           eventType === "response.output_text.done" ||
@@ -373,7 +363,6 @@ export default function RealtimeMindfulness() {
         return;
       }
 
-      // Handle errors
       if (eventType === "error") {
         console.error("API Error:", msg.error);
         setAssistantSpeaking(false);
@@ -409,30 +398,26 @@ export default function RealtimeMindfulness() {
         }
       };
 
-      // Receive-only audio
       pc.addTransceiver("audio", { direction: "recvonly" });
 
-      // Handle remote audio
       pc.ontrack = (e) => {
-        const el = remoteAudioRef.current!;
-        el.srcObject = e.streams[0];
-        el.play().catch((err) => console.warn("Audio play failed:", err));
+        const el = remoteAudioRef.current;
+        if (el) {
+          el.srcObject = e.streams[0];
+          el.play().catch((err) => console.warn("Audio play failed:", err));
+        }
         
-        // Track audio events to update speaking state
         const track = e.track;
         track.onended = () => setAssistantSpeaking(false);
       };
 
-      // Handle data channels
       pc.ondatachannel = (ev) => bindDataChannel(ev.channel);
       const dc = pc.createDataChannel("oai-events");
       bindDataChannel(dc);
 
-      // Create offer
       const offer = await pc.createOffer({ offerToReceiveAudio: true });
       await pc.setLocalDescription(offer);
 
-      // Wait for ICE gathering
       await new Promise<void>((resolve) => {
         if (pc.iceGatheringState === "complete") return resolve();
         const onIce = () => {
@@ -444,10 +429,9 @@ export default function RealtimeMindfulness() {
         pc.addEventListener("icegatheringstatechange", onIce);
       });
 
-      // Send to OpenAI
       const resp = await fetch("https://api.openai.com/v1/realtime", {
         method: "POST",
-        body: pc.localDescription!.sdp!,
+        body: pc.localDescription?.sdp || "",
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/sdp",
@@ -466,10 +450,8 @@ export default function RealtimeMindfulness() {
       setConnected(true);
       setSessionComplete(false);
       
-      // Set session start time
       sessionStartTimeRef.current = new Date();
       
-      // Add welcome message
       queueAssistantDelta("Hi! I'm your mindfulness coach. Tap 'Speak' to share your thoughts, then 'Stop' to send your message.");
       finishAssistantTurn();
 
@@ -495,7 +477,11 @@ export default function RealtimeMindfulness() {
     dcOpenRef.current = false;
     
     if (dcRef.current) {
-      try { dcRef.current.close(); } catch {}
+      try { 
+        dcRef.current.close(); 
+      } catch (e) {
+        console.error("Error closing data channel:", e);
+      }
       dcRef.current = null;
     }
     
@@ -554,7 +540,6 @@ export default function RealtimeMindfulness() {
             setAssistantSpeaking(true);
             startTurnWatchdog();
 
-            // Send conversation item
             sendRealtime({
               type: "conversation.item.create",
               item: {
@@ -564,7 +549,6 @@ export default function RealtimeMindfulness() {
               },
             });
 
-            // Request response
             sendRealtime({
               type: "response.create",
               response: { modalities: ["audio", "text"] },
@@ -575,8 +559,13 @@ export default function RealtimeMindfulness() {
           appendYou("[Recording processing failed]");
         } finally {
           try { 
-            mediaRecorderRef.current?.stream?.getTracks()?.forEach((t) => t.stop()); 
-          } catch {}
+            const stream = mediaRecorderRef.current?.stream;
+            if (stream) {
+              stream.getTracks().forEach((track) => track.stop());
+            }
+          } catch (e) {
+            console.error("Error stopping media tracks:", e);
+          }
           mediaRecorderRef.current = null;
         }
       };
@@ -598,7 +587,7 @@ export default function RealtimeMindfulness() {
   }
 
   function toggleRecording() {
-    if (!connected || assistantSpeaking) return; // Prevent recording when assistant is speaking
+    if (!connected || assistantSpeaking) return;
     recording ? stopRecording() : startRecording();
   }
 
@@ -613,7 +602,6 @@ export default function RealtimeMindfulness() {
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
 
-  // Manual download function for user
   function handleManualDownload() {
     if (logs.length === 0) {
       alert("No conversation data to download yet.");
@@ -622,10 +610,8 @@ export default function RealtimeMindfulness() {
     downloadSessionData();
   }
 
-  // ---------- UI ----------
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col p-6">
-      {/* Header with Connect Button */}
       <div className="flex justify-between items-start mb-6">
         <div className="flex-1" />
         <div className="text-center flex-1">
@@ -656,9 +642,7 @@ export default function RealtimeMindfulness() {
         </div>
       </div>
 
-      {/* Main Content Area */}
       <div className="flex-1 flex flex-col items-center justify-center">
-        {/* Recording Controls */}
         {connected && (
           <div className="flex gap-3 mb-6 items-center justify-center">
             <button
@@ -683,7 +667,6 @@ export default function RealtimeMindfulness() {
           </div>
         )}
 
-        {/* Session completion indicator */}
         {sessionComplete && (
           <div className="text-center mb-4">
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-green-500/10 border border-green-500/20">
@@ -693,7 +676,6 @@ export default function RealtimeMindfulness() {
           </div>
         )}
 
-        {/* Speaking indicator */}
         {assistantSpeaking && (
           <div className="text-center mb-4">
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-cyan-500/10 border border-cyan-500/20">
@@ -703,7 +685,6 @@ export default function RealtimeMindfulness() {
           </div>
         )}
 
-        {/* Conversation Log */}
         <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 backdrop-blur-sm shadow-2xl w-full max-w-4xl">
           <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
             {logs.length === 0 && (
@@ -750,7 +731,6 @@ export default function RealtimeMindfulness() {
         </div>
       </div>
 
-      {/* Footer with Connection Status and Download Button */}
       <div className="mt-6 flex flex-col items-center gap-4">
         <div className="flex items-center gap-4">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-800 text-sm">
@@ -781,124 +761,7 @@ export default function RealtimeMindfulness() {
         </footer>
       </div>
 
-      {/* Hidden audio element */}
       <audio ref={remoteAudioRef} autoPlay playsInline />
-    </div>
-  );stantSpeaking
-                    ? "bg-neutral-700 text-neutral-400 cursor-not-allowed opacity-50"
-                    : "bg-blue-600 hover:bg-blue-700 text-white"
-                }`}
-                title={assistantSpeaking ? "Please wait for coach to finish speaking" : "Record your message"}
-              >
-                {recording 
-                  ? "🛑 Stop Recording" 
-                  : assistantSpeaking 
-                  ? "🎧 Coach Speaking..." 
-                  : "🎙️ Speak"
-                }
-              </button>
-
-              {logs.length > 0 && (
-                <button
-                  onClick={handleManualDownload}
-                  className="px-4 py-2 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-medium shadow transition-colors"
-                  title="Download session data as JSON"
-                >
-                  💾 Download Session
-                </button>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Session completion indicator */}
-        {sessionComplete && (
-          <div className="text-center mb-4">
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-green-500/10 border border-green-500/20">
-              <div className="w-2 h-2 bg-green-400 rounded-full" />
-              <span className="text-green-300 text-sm font-medium">Session completed! Data has been downloaded.</span>
-            </div>
-          </div>
-        )}
-
-        {/* Speaking indicator */}
-        {assistantSpeaking && (
-          <div className="text-center mb-4">
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-cyan-500/10 border border-cyan-500/20">
-              <div className="w-2 h-2 bg-cyan-400 rounded-full animate-pulse" />
-              <span className="text-cyan-300 text-sm font-medium">Coach is speaking...</span>
-            </div>
-          </div>
-        )}
-
-        {/* Conversation Log */}
-        <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 backdrop-blur-sm shadow-2xl">
-          <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
-            {logs.length === 0 && (
-              <div className="text-center py-8">
-                <p className="text-neutral-500 text-lg">
-                  {connected 
-                    ? "Ready to chat! Click 'Speak' to start your conversation."
-                    : "Connect to begin your mindfulness session."
-                  }
-                </p>
-              </div>
-            )}
-            
-            {logs.map((log, i) => (
-              <div
-                key={i}
-                className={`flex flex-col space-y-2 ${
-                  log.who === "you" ? "items-end" : "items-start"
-                }`}
-              >
-                <div
-                  className={`max-w-[80%] px-4 py-3 rounded-2xl ${
-                    log.who === "you"
-                      ? "bg-emerald-600 text-white"
-                      : "bg-neutral-800 text-cyan-200"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="font-semibold text-sm">
-                      {log.who === "you" ? "You" : "🧘 Coach"}
-                    </span>
-                    <span className="text-xs opacity-70">
-                      {formatTime(log.timestamp)}
-                    </span>
-                  </div>
-                  <p className="leading-relaxed">
-                    {log.text || <span className="italic opacity-70">...</span>}
-                  </p>
-                </div>
-              </div>
-            ))}
-            <div ref={logEndRef} />
-          </div>
-        </div>
-
-        {/* Connection Status Indicator */}
-        <div className="mt-4 text-center">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-800 text-sm">
-            <div className={`w-2 h-2 rounded-full ${connected ? 'bg-green-400' : 'bg-red-400'}`} />
-            <span className="text-neutral-400">
-              {connected ? 'Connected' : 'Disconnected'}
-            </span>
-            {sessionStartTimeRef.current && connected && (
-              <span className="text-neutral-500 ml-2">
-                | Session: {Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 60000)}m
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Hidden audio element */}
-        <audio ref={remoteAudioRef} autoPlay playsInline />
-        
-        <footer className="text-xs text-neutral-500 text-center mt-6">
-          Audio is processed locally and only sent when you stop recording. Session data will be downloaded automatically when the session completes.
-        </footer>
-      </div>
     </div>
   );
 }
