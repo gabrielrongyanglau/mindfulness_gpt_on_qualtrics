@@ -34,7 +34,6 @@ export async function POST(req: Request) {
           body.instructions ??
           "You are a compassionate mindfulness coach. Be validating, warm, and practical. Offer one short reflection, one mindful cue (breath/body anchor), and one tiny next step. Keep replies under 120 words. If the user is distressed, respond gently and suggest grounding.",
         // WebRTC only: DO NOT set input_audio_format
-        // No server VAD needed (we're not streaming mic over WebRTC)
       }),
     });
 
