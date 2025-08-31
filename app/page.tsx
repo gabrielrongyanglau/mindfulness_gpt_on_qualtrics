@@ -95,7 +95,7 @@ function checkForSessionCompletion(finalText: string) {
     }
     
     // Check for session completion signal after final response
-    if (finalText.includes("session has ended")) {
+    if (finalText.includes("SESSION_COMPLETE")) {
       setSessionComplete(true);
       waitingForFinalResponseRef.current = false;
       // Trigger download after ensuring all messages including final user response are logged
@@ -108,6 +108,7 @@ function checkForSessionCompletion(finalText: string) {
     // If we're waiting for final response and user responds
     if (waitingForFinalResponseRef.current && userText.trim()) {
       console.log("User provided final response - session will complete after coach acknowledgment");
+      downloadSessionData();
     }
   }
 
