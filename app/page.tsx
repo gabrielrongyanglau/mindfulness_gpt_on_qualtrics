@@ -3,24 +3,32 @@ import React, { useEffect, useRef, useState } from "react";
 
 type Log = { who: "you" | "coach"; text: string };
 
-export default function MindfulnessVoice() {
+export default function RealtimeMindfulness() {
+  const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [recording, setRecording] = useState(false);
   const [assistantSpeaking, setAssistantSpeaking] = useState(false);
-  const [busy, setBusy] = useState(false); // network/processing lock
   const [logs, setLogs] = useState<Log[]>([]);
 
-  // Local recorder
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Data channel management
+  const dcRef = useRef<RTCDataChannel | null>(null);
+  const dcOpenRef = useRef(false);
+  const outboundQueueRef = useRef<string[]>([]);
+
+  // Local recording
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
 
-  // Live streaming text buffer (smooth UI updates; 1 growing "Coach" line)
+  // Speaking state timers
+  const speakDebounceRef = useRef<number | null>(null);     // short inactivity (e.g., 800ms)
+  const turnWatchdogRef = useRef<number | null>(null);      // hard cap per assistant reply (e.g., 25s)
+
+  // Streaming text plumbing
   const assistantBufferRef = useRef<string>("");
   const rafRef = useRef<number | null>(null);
-
-  // Web Speech (browser TTS)
-  const ttsEnabledRef = useRef<boolean>(true);   // set false if you want captions only
-  const ttsQueueRef = useRef<string>("");        // accumulates text until sentence boundary
-  const speakingRef = useRef<boolean>(false);    // whether TTS is currently speaking
 
   // Autoscroll
   const logEndRef = useRef<HTMLDivElement | null>(null);
@@ -28,7 +36,7 @@ export default function MindfulnessVoice() {
     logEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
 
-  // ---------- LOG HELPERS ----------
+  // --------- Logging helpers (single growing coach line) ---------
   function appendYou(text: string) {
     setLogs((L) => [...L, { who: "you", text }]);
   }
@@ -55,7 +63,6 @@ export default function MindfulnessVoice() {
     if (rafRef.current == null) {
       rafRef.current = window.requestAnimationFrame(flushAssistantBuffer);
     }
-    if (ttsEnabledRef.current) queueTTS(delta);
   }
   function finishAssistantTurn() {
     if (rafRef.current != null) {
@@ -63,287 +70,203 @@ export default function MindfulnessVoice() {
       rafRef.current = null;
     }
     flushAssistantBuffer();
-    // Optional visual spacer
+    // optional visual spacer
     setLogs((L) => [...L, { who: "coach", text: "" }]);
   }
 
-  // ---------- BROWSER TTS ----------
-  function sentenceSplit(text: string): string[] {
-    const parts: string[] = [];
-    let buf = "";
-    for (const ch of text) {
-      buf += ch;
-      if (/[.!?]/.test(ch)) {
-        parts.push(buf.trim());
-        buf = "";
-      }
-    }
-    if (buf.trim()) parts.push(buf.trim());
-    return parts;
-  }
-
-  function queueTTS(delta: string) {
-    ttsQueueRef.current += delta;
-    trySpeakNext();
-  }
-
-  function trySpeakNext() {
-    if (!ttsEnabledRef.current) return;
-    if (speakingRef.current) return;
-
-    const sentences = sentenceSplit(ttsQueueRef.current);
-    if (sentences.length === 0) return;
-
-    const first = sentences[0];
-    const remainder = ttsQueueRef.current.slice(first.length);
-    ttsQueueRef.current = remainder;
-
-    if (!first.trim()) return;
-
-    const u = new SpeechSynthesisUtterance(first);
-    u.rate = 1.0;
-    u.pitch = 1.0;
-    u.volume = 1.0;
-
-    // prefer English voice if available
-    const voices = window.speechSynthesis.getVoices();
-    const en = voices.find((v) => v.lang?.toLowerCase().startsWith("en"));
-    if (en) u.voice = en;
-
-    speakingRef.current = true;
-    u.onend = () => {
-      speakingRef.current = false;
-      // If queue still has a sentence, continue
-      if (ttsQueueRef.current.trim()) trySpeakNext();
-      else if (!assistantSpeaking) {
-        // fully done
-        finishAssistantTurn();
-        setBusy(false);
-      }
-    };
-    u.onerror = () => {
-      speakingRef.current = false;
-    };
-
-    window.speechSynthesis.speak(u);
-  }
-
-  function cancelAllTTS() {
-    try {
-      window.speechSynthesis.cancel();
-    } catch {}
-    speakingRef.current = false;
-    ttsQueueRef.current = "";
-  }
-
-  // ---------- RECORD → TRANSCRIBE → STREAM CHAT ----------
-  async function startRecording() {
-    const mic = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-    chunksRef.current = [];
-    const mr = new MediaRecorder(mic, { mimeType: "audio/webm;codecs=opus" });
-    mediaRecorderRef.current = mr;
-
-    mr.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
-    };
-
-    mr.onstop = async () => {
-      try {
-        setBusy(true);
-
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-
-        // 1) Transcribe (force English in API route)
-        const fd = new FormData();
-        fd.append("audio", blob, "turn.webm");
-        const res = await fetch("/api/transcribe", { method: "POST", body: fd });
-        if (!res.ok) throw new Error(await res.text());
-        const { text } = await res.json();
-        const userText = (text || "").trim();
-
-        // 2) Log your transcript
-        appendYou(userText || "[Unintelligible / empty]");
-
-        // If empty, stop here
-        if (!userText) {
-          setBusy(false);
-          return;
-        }
-
-        // 3) Stream assistant reply (SSE) and speak it
-        await streamAssistant(userText);
-      } catch (err) {
-        console.error(err);
-        appendYou("[Transcription failed]");
-        setBusy(false);
-      } finally {
-        try {
-          mediaRecorderRef.current?.stream?.getTracks()?.forEach((t) => t.stop());
-        } catch {}
-        mediaRecorderRef.current = null;
-      }
-    };
-
-    mr.start();
-    setRecording(true);
-  }
-
-  function stopRecording() {
-    if (!mediaRecorderRef.current) return;
-    if (mediaRecorderRef.current.state !== "inactive") mediaRecorderRef.current.stop();
-    setRecording(false);
-  }
-
-  function toggleRecording() {
-    if (busy || assistantSpeaking) return;
-    recording ? stopRecording() : startRecording();
-  }
-
-  // ---------- Stream ChatGPT text via SSE and speak it ----------
-  async function streamAssistant(userText: string) {
+  // --------- Speaking state helpers ---------
+  function markAssistantSpeaking() {
     setAssistantSpeaking(true);
-    cancelAllTTS(); // clear any leftover utterances/cues
-    ensureCoachLine(); // create an empty "Coach" line to start filling
-
-    const controller = new AbortController();
-    const resp = await fetch("/api/chat/stream", {
-      method: "POST",
-      body: JSON.stringify({
-        messages: [
-          { role: "system", content: "You are a compassionate mindfulness coach. Be validating, warm, and practical. Offer one short reflection, one mindful cue (breath/body anchor), and one tiny next step. Keep replies under 120 words." },
-          { role: "user", content: userText }
-        ]
-      }),
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-    });
-
-    if (!resp.ok || !resp.body) {
-      queueAssistantDelta("[Assistant failed to respond]");
+    // short inactivity timer clears speaking if no deltas come in
+    if (speakDebounceRef.current) clearTimeout(speakDebounceRef.current);
+    speakDebounceRef.current = window.setTimeout(() => {
+      setAssistantSpeaking(false);
+      speakDebounceRef.current = null;
+    }, 1000);
+  }
+  function startTurnWatchdog() {
+    // Force-clear after 25s even if we miss completed
+    if (turnWatchdogRef.current) clearTimeout(turnWatchdogRef.current);
+    turnWatchdogRef.current = window.setTimeout(() => {
       setAssistantSpeaking(false);
       finishAssistantTurn();
-      setBusy(false);
+      turnWatchdogRef.current = null;
+    }, 25000);
+  }
+  function clearTurnTimers() {
+    if (speakDebounceRef.current) {
+      clearTimeout(speakDebounceRef.current);
+      speakDebounceRef.current = null;
+    }
+    if (turnWatchdogRef.current) {
+      clearTimeout(turnWatchdogRef.current);
+      turnWatchdogRef.current = null;
+    }
+  }
+
+  // --------- Robust parsers for realtime events ---------
+  function extractAssistantDelta(msg: any): string | null {
+    if (typeof msg?.delta === "string") return msg.delta;
+    const d = msg?.delta;
+    if (d && typeof d.text === "string") return d.text;
+    const dc = d?.content;
+    if (Array.isArray(dc)) {
+      for (const c of dc) if (typeof c?.text === "string") return c.text;
+    }
+    if (typeof msg?.text === "string") return msg.text;
+    return null;
+  }
+  function extractAssistantFinal(msg: any): string | null {
+    const blocks = msg?.response?.output_text;
+    if (Array.isArray(blocks)) {
+      const full = blocks.map((b: any) => b?.content ?? "").join("");
+      if (full.trim()) return full;
+    }
+    const out = msg?.response?.output;
+    if (Array.isArray(out)) {
+      const parts: string[] = [];
+      for (const block of out) {
+        const content = block?.content;
+        if (Array.isArray(content)) {
+          for (const c of content) {
+            if (typeof c?.text === "string") parts.push(c.text);
+            else if (typeof c?.content === "string") parts.push(c.content);
+          }
+        }
+      }
+      const joined = parts.join("");
+      if (joined.trim()) return joined;
+    }
+    if (typeof msg?.text === "string" && msg.text.trim()) return msg.text.trim();
+    return null;
+  }
+
+  // --------- Safe sender (queues until DC open) ---------
+  function sendRealtime(event: any) {
+    const s = JSON.stringify(event);
+    const dc = dcRef.current;
+    if (dc && dc.readyState === "open" && dcOpenRef.current) dc.send(s);
+    else outboundQueueRef.current.push(s);
+  }
+
+  function bindDataChannel(dc: RTCDataChannel) {
+    // Bind only once to whichever dc we accept first
+    if (dcRef.current && dcRef.current !== dc) {
+      try { dc.close(); } catch {}
       return;
     }
+    dcRef.current = dc;
+    dcOpenRef.current = dc.readyState === "open";
 
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
+    dc.onopen = () => {
+      dcOpenRef.current = true;
+      // flush queued messages
+      for (const m of outboundQueueRef.current) dc.send(m);
+      outboundQueueRef.current = [];
+    };
 
-    // SSE reader loop
-    let sseBuffer = "";
-    const readLoop = async () => {
-      const { done, value } = await reader.read();
-      if (done) {
-        // stream finished
-        setAssistantSpeaking(false);
-        // trigger TTS to finish remaining queue if any; finishAssistantTurn() happens in onend
-        if (!speakingRef.current && !ttsQueueRef.current.trim()) {
-          finishAssistantTurn();
-          setBusy(false);
+    dc.onmessage = async (ev) => {
+      let raw: string;
+      if (typeof ev.data === "string") raw = ev.data;
+      else if ((ev.data as any)?.text) raw = await (ev.data as Blob).text();
+      else return;
+
+      let msg: any;
+      try { msg = JSON.parse(raw); } catch {
+        // non-json string, show it anyway
+        queueAssistantDelta(raw);
+        return;
+      }
+
+      const t = String(msg.type || "");
+
+      // Streaming text deltas
+      if (t.includes("response.output_text") || t.includes("response.text") || t === "response.delta") {
+        const delta = extractAssistantDelta(msg);
+        if (delta) {
+          queueAssistantDelta(delta);
+          markAssistantSpeaking();
         }
         return;
       }
 
-      sseBuffer += decoder.decode(value, { stream: true });
-      let idx: number;
-      while ((idx = sseBuffer.indexOf("\n\n")) !== -1) {
-        const rawEvent = sseBuffer.slice(0, idx);
-        sseBuffer = sseBuffer.slice(idx + 2);
-
-        // Each SSE event is in lines; we're interested in "data: ..."
-        for (const line of rawEvent.split("\n")) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const payload = trimmed.slice(5).trim();
-
-          if (payload === "[DONE]") {
-            // explicit end
-            setAssistantSpeaking(false);
-            if (!speakingRef.current && !ttsQueueRef.current.trim()) {
-              finishAssistantTurn();
-              setBusy(false);
-            }
-            break;
-          }
-
-          try {
-            const json = JSON.parse(payload);
-            // OpenAI chat.completions (stream: true) returns choices[].delta.content tokens
-            const delta = json?.choices?.[0]?.delta?.content ?? "";
-            if (typeof delta === "string" && delta.length) {
-              queueAssistantDelta(delta);
-            }
-          } catch {
-            // non-JSON chunk; show it anyway
-            if (payload) queueAssistantDelta(payload);
-          }
-        }
+      // Audio deltas (mark speaking)
+      if (t.includes("response.output_audio.delta") || t.includes("response.audio.delta") || t.includes("response.speech.delta")) {
+        markAssistantSpeaking();
+        return;
       }
 
-      // keep reading
-      await readLoop();
-    };
-
-    try {
-      await readLoop();
-    } catch (e) {
-      console.error("Stream error", e);
-      setAssistantSpeaking(false);
-      if (!speakingRef.current) {
+      // Completed
+      if (t === "response.completed") {
+        const finalText = extractAssistantFinal(msg);
+        if (finalText) queueAssistantDelta(finalText);
+        setAssistantSpeaking(false);
+        clearTurnTimers();
         finishAssistantTurn();
-        setBusy(false);
+        return;
       }
-    }
+
+      // Uncomment for debugging unknown events:
+      // console.log("Unhandled", t, msg);
+    };
   }
 
-  return (
-    <div className="min-h-screen bg-neutral-950 text-neutral-100 flex items-center justify-center p-6">
-      <div className="w-full max-w-3xl">
-        <h1 className="text-2xl md:text-3xl font-semibold mb-2">Mindfulness — Push-to-Talk</h1>
-        <p className="opacity-80 mb-4">
-          Speak → Stop to send one message. Your transcript appears, then the coach replies with live captions and voice.
-        </p>
+  // --------- Connect / Disconnect ---------
+  async function connect() {
+    if (connecting || connected) return;
+    setConnecting(true);
+    try {
+      const tokenRes = await fetch("/api/realtime-token", { method: "POST" });
+      if (!tokenRes.ok) throw new Error(await tokenRes.text());
+      const { client_secret } = await tokenRes.json();
+      const token: string = client_secret?.value;
+      if (!token) throw new Error("Missing ephemeral token");
 
-        <div className="flex gap-3 mb-4 items-center">
-          <button
-            onClick={toggleRecording}
-            disabled={busy || assistantSpeaking}
-            className={`px-4 py-2 rounded-2xl font-medium shadow border ${
-              recording
-                ? "bg-amber-400 text-black border-amber-500 hover:bg-amber-300"
-                : busy || assistantSpeaking
-                ? "bg-neutral-800 border-neutral-700 opacity-70 cursor-not-allowed"
-                : "bg-neutral-900 border-neutral-700 hover:bg-neutral-800"
-            }`}
-            title={assistantSpeaking ? "Assistant is speaking…" : "Record a message"}
-            aria-disabled={assistantSpeaking}
-          >
-            {recording ? "🛑 Stop" : assistantSpeaking ? "🔇 Coach talking…" : "🎙️ Speak"}
-          </button>
-        </div>
+      const pc = new RTCPeerConnection();
+      pcRef.current = pc;
 
-        {/* Logs */}
-        <div className="rounded-2xl border border-neutral-800 bg-neutral-900/40 backdrop-blur p-4 space-y-2 max-h-[60vh] overflow-y-auto">
-          {logs.length === 0 && (
-            <p className="opacity-60">
-              After Stop, your whole utterance shows as one line. The coach’s reply streams here live as it speaks.
-            </p>
-          )}
-          {logs.map((l, i) => (
-            <div key={i} className={`text-sm leading-relaxed ${l.who === "you" ? "text-emerald-300" : "text-cyan-300"}`}>
-              <b className="opacity-80">{l.who === "you" ? "You" : "Coach"}:</b> {l.text}
-            </div>
-          ))}
-          <div ref={logEndRef} />
-        </div>
+      // Receive-only audio
+      pc.addTransceiver("audio", { direction: "recvonly" });
 
-        <footer className="text-xs opacity-60 mt-4">
-          Audio is recorded locally & uploaded on Stop. Assistant voice uses your browser’s speech synthesis.
-        </footer>
-      </div>
-    </div>
-  );
-}
+      // Remote audio
+      pc.ontrack = (e) => {
+        const el = remoteAudioRef.current!;
+        el.srcObject = e.streams[0];
+        el.play().catch(() => {});
+        // Fallback: when track ends, clear speaking
+        const track = e.track;
+        track.onended = () => {
+          setAssistantSpeaking(false);
+          clearTurnTimers();
+        };
+        track.onmute = () => markAssistantSpeaking(); // brief mutes still count as speaking activity
+        track.onunmute = () => markAssistantSpeaking();
+      };
+
+      // ✅ Accept server-created channel too
+      pc.ondatachannel = (ev) => {
+        if (ev.channel?.label === "oai-events") bindDataChannel(ev.channel);
+      };
+
+      // ✅ Also create the channel ourselves (some snapshots expect client-created channel)
+      const dc = pc.createDataChannel("oai-events");
+      bindDataChannel(dc);
+
+      // Offer + gather ICE
+      const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+      await pc.setLocalDescription(offer);
+      await new Promise<void>((resolve) => {
+        if (pc.iceGatheringState === "complete") return resolve();
+        const onIce = () => {
+          if (pc.iceGatheringState === "complete") {
+            pc.removeEventListener("icegatheringstatechange", onIce);
+            resolve();
+          }
+        };
+        pc.addEventListener("icegatheringstatechange", onIce);
+      });
+
+      // Send SDP to OpenAI
+      const resp = await fetch("https://api.openai.com/v1/realtime", {
+       
 
