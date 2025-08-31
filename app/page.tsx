@@ -165,6 +165,15 @@ export default function RealtimeMindfulness() {
   }
 
   function extractAssistantFinal(msg: any): string | null {
+    // Check for transcript in item.content array (for response.output_item.done)
+    if (msg?.item?.content && Array.isArray(msg.item.content)) {
+      for (const contentItem of msg.item.content) {
+        if (typeof contentItem?.transcript === "string" && contentItem.transcript.trim()) {
+          return contentItem.transcript.trim();
+        }
+      }
+    }
+
     // Try various response formats
     const paths = [
       msg?.response?.output_text,
@@ -176,6 +185,7 @@ export default function RealtimeMindfulness() {
     for (const path of paths) {
       if (Array.isArray(path)) {
         const parts = path.map((block: any) => {
+          if (typeof block?.transcript === "string") return block.transcript;
           if (typeof block?.content === "string") return block.content;
           if (typeof block?.text === "string") return block.text;
           if (typeof block === "string") return block;
@@ -299,10 +309,11 @@ export default function RealtimeMindfulness() {
         return;
       }
 
-      // Handle completion
+      // Handle completion - now handle response.output_item.done
       if (eventType === "response.done" || 
           eventType === "response.completed" ||
-          eventType === "response.output_text.done") {
+          eventType === "response.output_text.done" ||
+          eventType === "response.output_item.done") {
         addDebugLog("Response completed");
         const finalText = extractAssistantFinal(msg);
         if (finalText) {
