@@ -575,20 +575,6 @@ export default function RealtimeMindfulness() {
                   : "🎙️ Speak"
                 }
               </button>
-
-              {logs.length > 0 && (
-                <button
-                  onClick={clearLogs}
-                  disabled={assistantSpeaking}
-                  className={`px-4 py-2 rounded-2xl font-medium transition-colors ${
-                    assistantSpeaking 
-                      ? "bg-neutral-800 text-neutral-500 cursor-not-allowed" 
-                      : "bg-neutral-700 hover:bg-neutral-600 text-neutral-300"
-                  }`}
-                >
-                  🗑️ Clear Chat
-                </button>
-              )}
             </>
           )}
         </div>
