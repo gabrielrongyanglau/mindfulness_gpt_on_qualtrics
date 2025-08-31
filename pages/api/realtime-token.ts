@@ -2,7 +2,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 
 type ReqBody = {
-  instructions?: string;   // optional override from client
+  instructions?: string;   // must be provided by the frontend
   voice?: string;          // e.g., "alloy"
   model?: string;          // e.g., "gpt-4o-realtime-preview"
 };
@@ -34,14 +34,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       model = "gpt-4o-realtime-preview",
     } = (req.body || {}) as ReqBody;
 
-    // Use client-provided instructions if sent, otherwise fall back to mindfulness default
-    const base =
-      instructions ||
-      "You are a warm, steady mindfulness guide. Give short, concrete audio cues and wait for the user to speak.";
-
-    // Enforce Standard English rule
-    const finalInstructions =
-      `${base}\n\nIMPORTANT: Reply only in clear, concise Standard English. Do not use slang, dialects, or non-standard grammar.`.trim();
+    if (!instructions) {
+      return res.status(400).json({ error: "Missing required field: instructions" });
+    }
 
     const resp = await fetch("https://api.openai.com/v1/realtime/sessions", {
       method: "POST",
@@ -53,8 +48,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         model,
         modalities: ["audio", "text"],
         voice,
-        instructions: finalInstructions,
-        // Enable server-side VAD for push-to-talk turn-taking
+        instructions, // directly forward frontend-defined prompt
         turn_detection: {
           type: "server_vad",
           threshold: 0.5,
@@ -70,7 +64,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     res.setHeader("Cache-Control", "no-store");
-    return res.status(200).json(data); // includes client_secret.value
+    return res.status(200).json(data);
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Unknown server error" });
   }
