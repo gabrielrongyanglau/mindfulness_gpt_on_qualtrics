@@ -22,8 +22,6 @@ export async function POST() {
         // Initial always-on system prompt for your mindfulness coach
         instructions:
           "You are a compassionate mindfulness coach. Be validating, warm, and practical. Offer one short reflection, one mindful cue (breath/body anchor), and one tiny next step. Keep replies under 120 words. If user is distressed, respond gently and suggest grounding.",
-        // Optional: enable server VAD so it auto-detects when user stops speaking
-        input_audio_format: { type: "webm" },
         turn_detection: { type: "server_vad" },
       }),
     });
