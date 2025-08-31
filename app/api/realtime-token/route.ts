@@ -1,3 +1,4 @@
+// app/api/realtime-token/route.ts
 export const runtime = "nodejs";
 
 export async function OPTIONS() {
@@ -16,7 +17,6 @@ export async function POST(req: Request) {
     const key = process.env.OPEN_CHATGPT_KEY;
     if (!key) return new Response("Missing OPEN_CHATGPT_KEY", { status: 500 });
 
-    // (Optional) allow client overrides
     let body: any = {};
     try { body = await req.json(); } catch {}
 
@@ -32,8 +32,8 @@ export async function POST(req: Request) {
         voice: body.voice ?? "alloy",
         instructions:
           body.instructions ??
-          "You are a compassionate mindfulness coach. Be validating, warm, and practical. Offer one short reflection, one mindful cue, and one tiny next step. Keep replies under 120 words.",
-        // ❌ DO NOT include input_audio_format for WebRTC
+          "You are a compassionate mindfulness coach. Be validating, warm, and practical. Offer one short reflection, one mindful cue (breath/body anchor), and one tiny next step. Keep replies under 120 words. If user is distressed, respond gently and suggest grounding.",
+        // ❌ Do NOT include input_audio_format for WebRTC sessions
         turn_detection: body.vad === "none" ? { type: "none" } : { type: "server_vad" },
       }),
     });
@@ -50,6 +50,9 @@ export async function POST(req: Request) {
       },
     });
   } catch (e: any) {
-    return new Response(e?.message || "Server error", { status: 500, headers: { "Access-Control-Allow-Origin": "*" } });
+    return new Response(e?.message || "Server error", {
+      status: 500,
+      headers: { "Access-Control-Allow-Origin": "*" },
+    });
   }
 }
