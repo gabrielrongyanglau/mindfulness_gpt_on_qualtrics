@@ -533,7 +533,7 @@ export default function RealtimeMindfulness() {
             AI Mindfulness Coach
           </h1>
           <p className="text-neutral-400 text-lg">
-            Voice-to-voice conversations with real-time transcription
+            Mindfulness anywhere, anytime. Powered by ChatGPT.
           </p>
         </div>
 
