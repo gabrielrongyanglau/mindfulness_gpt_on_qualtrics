@@ -149,7 +149,7 @@ export default function RealtimeMindfulness() {
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex items-center justify-center p-6">
       <div className="w-full max-w-3xl">
-        <h1 className="text-2xl md:text-3xl font-semibold mb-2">Mindfulness — Realtime Voice</h1>
+        <h1 className="text-2xl md:text-3xl font-semibold mb-2">Mindfulness Coach</h1>
         <p className="opacity-80 mb-4">
          Mindful chatbot for mindful people.
         </p>
