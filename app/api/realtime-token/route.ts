@@ -14,8 +14,8 @@ export async function OPTIONS() {
 
 export async function POST(req: Request) {
   try {
-    const key = process.env.OPEN_CHATGPT_KEY;
-    if (!key) return new Response("Missing OPEN_CHATGPT_KEY", { status: 500 });
+    const key = process.env.OPENAI_API_KEY;
+    if (!key) return new Response("Missing OPENAI_API_KEY", { status: 500 });
 
     let body: any = {};
     try { body = await req.json(); } catch {}
