@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 
 type Log = { who: "you" | "coach"; text: string };
 
@@ -22,14 +22,14 @@ export default function RealtimeMindfulness() {
     if (connecting || connected) return;
     setConnecting(true);
     try {
-      // 1) Ask our server for a fresh ephemeral token/session
+      // 1) Fresh ephemeral token from your server
       const tokenRes = await fetch("/api/realtime-token", { method: "POST" });
       if (!tokenRes.ok) throw new Error(await tokenRes.text());
       const { client_secret } = await tokenRes.json();
       const token: string = client_secret?.value;
       if (!token) throw new Error("Missing ephemeral token");
 
-      // 2) Get microphone
+      // 2) Mic
       const mic = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
@@ -40,64 +40,78 @@ export default function RealtimeMindfulness() {
       });
       micStreamRef.current = mic;
 
-      // 3) Build PeerConnection
+      // 3) PeerConnection
       const pc = new RTCPeerConnection();
       pcRef.current = pc;
 
-      // When the model sends audio back, play it
+      // Diagnostics
+      pc.onconnectionstatechange = () => console.log("pc.connectionState =", pc.connectionState);
+      pc.oniceconnectionstatechange = () => console.log("pc.iceConnectionState =", pc.iceConnectionState);
+
+      // Remote audio playback
       pc.ontrack = (e) => {
         const remote = remoteAudioRef.current!;
         remote.srcObject = e.streams[0];
         remote.play().catch(() => {
-          // user gesture required – they'll press the connect button which counts
+          // user gesture from clicking Connect usually satisfies autoplay
         });
       };
 
-      // Send mic to the model
+      // Ensure audio m-line exists
+      pc.addTransceiver("audio", { direction: "sendrecv" });
+
+      // Send mic
       for (const track of mic.getTracks()) pc.addTrack(track, mic);
 
-      // Bidirectional data channel to receive events (e.g., transcripts)
+      // Data channel for realtime events (transcripts/deltas)
       const dc = pc.createDataChannel("oai-events");
       dcRef.current = dc;
-
       dc.onmessage = (ev) => {
-        // Realtime API sends JSON events on the data channel
-        // We handle a couple of common ones for logging:
         try {
           const msg = JSON.parse(ev.data);
-          // Examples (names may evolve; keep generic/defensive):
-          // - user transcript chunks (asr): "input_audio_buffer.speech_transcript.delta"
-          // - assistant text chunks: "response.output_text.delta"
-          // - finalization: "response.completed"
           if (msg.type?.includes("speech_transcript.delta") && msg.delta) {
             append("you", msg.delta);
           } else if (msg.type?.includes("response.output_text.delta") && msg.delta) {
             append("coach", msg.delta);
           } else if (msg.type === "response.completed") {
-            append("coach", ""); // newline separation if you want
+            append("coach", "");
           }
         } catch {
-          // Not JSON? Some implementations send plain strings; you could append raw
+          /* ignore non-JSON */
         }
       };
 
-      // 4) Create SDP offer and send to OpenAI
-      const offer = await pc.createOffer({
-        offerToReceiveAudio: true,
-        offerToReceiveVideo: false,
-      });
+      // 4) Offer
+      const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
       await pc.setLocalDescription(offer);
 
+      // 5) Wait for ICE gathering complete (no-trickle)
+      await new Promise<void>((resolve) => {
+        if (pc.iceGatheringState === "complete") return resolve();
+        function check() {
+          if (pc.iceGatheringState === "complete") {
+            pc.removeEventListener("icegatheringstatechange", check);
+            resolve();
+          }
+        }
+        pc.addEventListener("icegatheringstatechange", check);
+      });
+
+      // 6) POST offer SDP → Realtime (required header)
       const resp = await fetch("https://api.openai.com/v1/realtime", {
         method: "POST",
-        body: offer.sdp!,
+        body: pc.localDescription!.sdp!,
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/sdp",
-          // Optional: pin a voice (can also be set in session on your server)
-          "OpenAI-Beta-Voice": voice,
+          "OpenAI-Beta": "realtime=v1", // required
+          // Optional (you can set voice at session creation on server):
+          // "OpenAI-Beta-Voice": voice,
         },
       });
+      if (!resp.ok) throw new Error(await resp.text());
+
+      // 7) Apply remote answer
       const answer = await resp.text();
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
 
@@ -124,11 +138,10 @@ export default function RealtimeMindfulness() {
     micStreamRef.current = null;
   }
 
-  // Optional: allow pressing Enter to send a text interjection that interrupts speech
+  // Optional: send typed text that can interrupt the assistant mid-utterance
   async function sendText(text: string) {
     const dc = dcRef.current;
     if (!dc || dc.readyState !== "open") return;
-    // A minimal event for “new user text” — most apps use the structured “input_text” event
     dc.send(JSON.stringify({ type: "input_text", text }));
     append("you", text);
   }
@@ -138,8 +151,7 @@ export default function RealtimeMindfulness() {
       <div className="w-full max-w-3xl">
         <h1 className="text-2xl md:text-3xl font-semibold mb-2">Mindfulness — Realtime Voice</h1>
         <p className="opacity-80 mb-4">
-          Live, low-latency conversation with a compassionate coach. Click connect and speak
-          naturally; you can interrupt each other mid-sentence.
+         Mindful chatbot for mindful people.
         </p>
 
         <div className="flex gap-3 mb-4 items-center">
@@ -187,12 +199,10 @@ export default function RealtimeMindfulness() {
             </div>
           ))}
         </div>
-
         <audio ref={remoteAudioRef} autoPlay playsInline />
-        <footer className="text-xs opacity-60 mt-4">
-          For research purposes only.
-        </footer>
+        <footer className="text-xs opacity-60 mt-4">Built for research; audio is streamed only.</footer>
       </div>
     </div>
   );
 }
+
