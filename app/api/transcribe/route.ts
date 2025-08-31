@@ -13,10 +13,15 @@ export async function POST(req: Request) {
     const fd = new FormData();
     fd.append("file", audio);
     fd.append("model", "whisper-1");
+    fd.append("language", "en"); // ✅ force English
+    fd.append(
+      "prompt",
+      "Transcribe clear English speech in a mindfulness coaching context."
+    ); // optional bias to English domain
 
     const r = await fetch("https://api.openai.com/v1/audio/transcriptions", {
       method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` }, // fetch sets multipart boundary automatically
+      headers: { Authorization: `Bearer ${apiKey}` }, // don't set Content-Type manually
       body: fd,
     });
 
