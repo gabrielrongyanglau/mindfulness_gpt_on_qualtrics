@@ -40,6 +40,9 @@ export default function RealtimeMindfulness() {
     logEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
 
+  // Session completion tracking
+  const waitingForFinalResponseRef = useRef(false);
+
   // --------- Session completion detection and download ---------
   function downloadSessionData() {
     if (logs.length === 0) return;
@@ -83,8 +86,33 @@ export default function RealtimeMindfulness() {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     
-    // Show confirmation
-    alert(`Session data downloaded as ${filename}`);
+    console.log(`Session data downloaded as ${filename}`);
+  }
+
+  function checkForSessionCompletion(finalText: string) {
+    // Check if coach sent the final closing message
+    if (finalText.includes("slowly open your eyes")) {
+      waitingForFinalResponseRef.current = true;
+      console.log("Detected final prompt - waiting for user response");
+    }
+    
+    // Check for session completion signal after final response
+    if (finalText.includes("SESSION_COMPLETE")) {
+      setSessionComplete(true);
+      waitingForFinalResponseRef.current = false;
+      // Trigger download after ensuring the message is logged
+      setTimeout(() => {
+        downloadSessionData();
+      }, 1500);
+      console.log("Session completed - downloading data");
+    }
+  }
+
+  function handleUserResponse(userText: string) {
+    // If we're waiting for final response and user responds
+    if (waitingForFinalResponseRef.current && userText.trim()) {
+      console.log("User provided final response - session will complete after coach acknowledgment");
+    }
   }
 
   // --------- Logging helpers ---------
@@ -337,13 +365,7 @@ export default function RealtimeMindfulness() {
         const finalText = extractAssistantFinal(msg);
         if (finalText) {
           queueAssistantDelta(finalText);
-          
-          // Check for session completion signal
-          if (finalText.includes("SESSION_COMPLETE")) {
-            setSessionComplete(true);
-            // Trigger download after a short delay to ensure the message is logged
-            setTimeout(downloadSessionData, 1000);
-          }
+          checkForSessionCompletion(finalText);
         }
         setAssistantSpeaking(false);
         clearTurnTimers();
@@ -526,6 +548,8 @@ export default function RealtimeMindfulness() {
           appendYou(userText || "[No speech detected]");
 
           if (userText) {
+            handleUserResponse(userText);
+            
             ensureCoachLine();
             setAssistantSpeaking(true);
             startTurnWatchdog();
@@ -582,6 +606,7 @@ export default function RealtimeMindfulness() {
     setLogs([]);
     setSessionComplete(false);
     sessionStartTimeRef.current = null;
+    waitingForFinalResponseRef.current = false;
   }
 
   function formatTime(date: Date) {
@@ -599,9 +624,11 @@ export default function RealtimeMindfulness() {
 
   // ---------- UI ----------
   return (
-    <div className="min-h-screen bg-neutral-950 text-neutral-100 flex items-center justify-center p-6">
-      <div className="w-full max-w-4xl">
-        <div className="text-center mb-6">
+    <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col p-6">
+      {/* Header with Connect Button */}
+      <div className="flex justify-between items-start mb-6">
+        <div className="flex-1" />
+        <div className="text-center flex-1">
           <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
             AI Mindfulness Coach
           </h1>
@@ -609,9 +636,7 @@ export default function RealtimeMindfulness() {
             Mindfulness anywhere, anytime. Powered by ChatGPT.
           </p>
         </div>
-
-        {/* Connection Status & Controls */}
-        <div className="flex flex-wrap gap-3 mb-6 items-center justify-center">
+        <div className="flex-1 flex justify-end">
           {!connected ? (
             <button
               onClick={connect}
@@ -621,21 +646,145 @@ export default function RealtimeMindfulness() {
               {connecting ? "Connecting..." : "🎙️ Connect & Start"}
             </button>
           ) : (
-            <>
-              <button
-                onClick={disconnect}
-                className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-medium shadow transition-colors"
-              >
-                Disconnect
-              </button>
+            <button
+              onClick={disconnect}
+              className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-medium shadow transition-colors"
+            >
+              📞 Disconnect
+            </button>
+          )}
+        </div>
+      </div>
 
-              <button
-                onClick={toggleRecording}
-                disabled={assistantSpeaking}
-                className={`px-6 py-3 rounded-2xl font-semibold shadow-lg transition-all ${
-                  recording
-                    ? "bg-amber-500 hover:bg-amber-600 text-black animate-pulse"
-                    : assistantSpeaking
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col items-center justify-center">
+        {/* Recording Controls */}
+        {connected && (
+          <div className="flex gap-3 mb-6 items-center justify-center">
+            <button
+              onClick={toggleRecording}
+              disabled={assistantSpeaking}
+              className={`px-6 py-3 rounded-2xl font-semibold shadow-lg transition-all ${
+                recording
+                  ? "bg-amber-500 hover:bg-amber-600 text-black animate-pulse"
+                  : assistantSpeaking
+                  ? "bg-neutral-700 text-neutral-400 cursor-not-allowed opacity-50"
+                  : "bg-blue-600 hover:bg-blue-700 text-white"
+              }`}
+              title={assistantSpeaking ? "Please wait for coach to finish speaking" : "Record your message"}
+            >
+              {recording 
+                ? "🛑 Stop Recording" 
+                : assistantSpeaking 
+                ? "🎧 Coach Speaking..." 
+                : "🎙️ Speak"
+              }
+            </button>
+          </div>
+        )}
+
+        {/* Session completion indicator */}
+        {sessionComplete && (
+          <div className="text-center mb-4">
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-green-500/10 border border-green-500/20">
+              <div className="w-2 h-2 bg-green-400 rounded-full" />
+              <span className="text-green-300 text-sm font-medium">Session completed! Data has been downloaded.</span>
+            </div>
+          </div>
+        )}
+
+        {/* Speaking indicator */}
+        {assistantSpeaking && (
+          <div className="text-center mb-4">
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-cyan-500/10 border border-cyan-500/20">
+              <div className="w-2 h-2 bg-cyan-400 rounded-full animate-pulse" />
+              <span className="text-cyan-300 text-sm font-medium">Coach is speaking...</span>
+            </div>
+          </div>
+        )}
+
+        {/* Conversation Log */}
+        <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 backdrop-blur-sm shadow-2xl w-full max-w-4xl">
+          <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
+            {logs.length === 0 && (
+              <div className="text-center py-8">
+                <p className="text-neutral-500 text-lg">
+                  {connected 
+                    ? "Ready to chat! Click 'Speak' to start your conversation."
+                    : "Connect to begin your mindfulness session."
+                  }
+                </p>
+              </div>
+            )}
+            
+            {logs.map((log, i) => (
+              <div
+                key={i}
+                className={`flex flex-col space-y-2 ${
+                  log.who === "you" ? "items-end" : "items-start"
+                }`}
+              >
+                <div
+                  className={`max-w-[80%] px-4 py-3 rounded-2xl ${
+                    log.who === "you"
+                      ? "bg-emerald-600 text-white"
+                      : "bg-neutral-800 text-cyan-200"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="font-semibold text-sm">
+                      {log.who === "you" ? "You" : "🧘 Coach"}
+                    </span>
+                    <span className="text-xs opacity-70">
+                      {formatTime(log.timestamp)}
+                    </span>
+                  </div>
+                  <p className="leading-relaxed">
+                    {log.text || <span className="italic opacity-70">...</span>}
+                  </p>
+                </div>
+              </div>
+            ))}
+            <div ref={logEndRef} />
+          </div>
+        </div>
+      </div>
+
+      {/* Footer with Connection Status and Download Button */}
+      <div className="mt-6 flex flex-col items-center gap-4">
+        <div className="flex items-center gap-4">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-800 text-sm">
+            <div className={`w-2 h-2 rounded-full ${connected ? 'bg-green-400' : 'bg-red-400'}`} />
+            <span className="text-neutral-400">
+              {connected ? 'Connected' : 'Disconnected'}
+            </span>
+            {sessionStartTimeRef.current && connected && (
+              <span className="text-neutral-500 ml-2">
+                | Session: {Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 60000)}m
+              </span>
+            )}
+          </div>
+          
+          {logs.length > 0 && (
+            <button
+              onClick={handleManualDownload}
+              className="px-4 py-2 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-medium shadow transition-colors"
+              title="Download session data as JSON"
+            >
+              💾 Download Session
+            </button>
+          )}
+        </div>
+        
+        <footer className="text-xs text-neutral-500 text-center">
+          Audio is processed locally and only sent when you stop recording. Session data will be downloaded automatically when the session completes.
+        </footer>
+      </div>
+
+      {/* Hidden audio element */}
+      <audio ref={remoteAudioRef} autoPlay playsInline />
+    </div>
+  );stantSpeaking
                     ? "bg-neutral-700 text-neutral-400 cursor-not-allowed opacity-50"
                     : "bg-blue-600 hover:bg-blue-700 text-white"
                 }`}
