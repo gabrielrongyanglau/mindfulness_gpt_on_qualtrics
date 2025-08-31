@@ -87,7 +87,7 @@ export default function RealtimeMindfulness() {
     console.log(`Session data downloaded as ${filename}`);
   }
 
-  function checkForSessionCompletion(finalText: string) {
+function checkForSessionCompletion(finalText: string) {
     // Check if coach sent the final closing message
     if (finalText.includes("slowly open your eyes")) {
       waitingForFinalResponseRef.current = true;
@@ -95,27 +95,21 @@ export default function RealtimeMindfulness() {
     }
     
     // Check for session completion signal after final response
-    if (finalText.includes("SESSION_COMPLETE")) {
+    if (finalText.includes("session has ended")) {
       setSessionComplete(true);
       waitingForFinalResponseRef.current = false;
-      // Trigger download after ensuring the message is logged
+      // Trigger download after ensuring all messages including final user response are logged
       setTimeout(() => {
         downloadSessionData();
-      }, 1500);
+      }, 2000); // Increased delay to ensure all messages are captured
       console.log("Session completed - downloading data");
     }
   }
 
   function handleUserResponse(userText: string) {
+    // If we're waiting for final response and user responds
     if (waitingForFinalResponseRef.current && userText.trim()) {
       console.log("User provided final response - session will complete after coach acknowledgment");
-       setSessionComplete(true);
-      waitingForFinalResponseRef.current = false;
-      // Trigger download after ensuring the message is logged
-      setTimeout(() => {
-        downloadSessionData();
-      }, 1500);
-      console.log("Session completed - downloading data");
     }
   }
 
