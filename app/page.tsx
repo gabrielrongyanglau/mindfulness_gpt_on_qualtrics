@@ -108,7 +108,7 @@ function checkForSessionCompletion(finalText: string) {
     // If we're waiting for final response and user responds
     if (waitingForFinalResponseRef.current && userText.trim()) {
       console.log("User provided final response - session will complete after coach acknowledgment");
-      downloadSessionData();
+      setTimeout(downloadSessionData(),2000);
     }
   }
 
