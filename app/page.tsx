@@ -600,56 +600,82 @@ export default function RealtimeMindfulness() {
     downloadSessionData();
   }
 
-  // ============ FIXED KEYBOARD LISTENERS ============
+  // ============ SIMPLIFIED KEYBOARD LISTENERS FOR DEBUGGING ============
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      console.log("Key down:", e.code, "Target:", e.target);
+      
       // Prevent handling if user is typing in an input field
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        console.log("Ignoring - in input field");
         return;
       }
       
-      if (e.code === "Space") {
+      if (e.code === "Space" || e.key === " ") {
+        console.log("SPACEBAR DOWN DETECTED!");
         e.preventDefault();
+        e.stopPropagation();
         
-        // Only start recording if spacebar wasn't already down
-        if (!spacebarDownRef.current && connected && !assistantSpeaking && !recording) {
+        console.log("State check:", {
+          connected,
+          assistantSpeaking,
+          recording,
+          spacebarDown: spacebarDownRef.current
+        });
+        
+        if (!spacebarDownRef.current && connected) {
+          console.log("Starting recording...");
           spacebarDownRef.current = true;
           startRecording();
+        } else {
+          console.log("Recording blocked:", {
+            alreadyDown: spacebarDownRef.current,
+            notConnected: !connected
+          });
         }
       }
     }
 
     function handleKeyUp(e: KeyboardEvent) {
+      console.log("Key up:", e.code);
+      
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
       
-      if (e.code === "Space") {
+      if (e.code === "Space" || e.key === " ") {
+        console.log("SPACEBAR UP DETECTED!");
         e.preventDefault();
+        e.stopPropagation();
         
-        // Only stop if spacebar was down and we're recording
-        if (spacebarDownRef.current && recording) {
+        if (spacebarDownRef.current) {
+          console.log("Stopping recording...");
           spacebarDownRef.current = false;
-          stopRecording();
+          if (recording) {
+            stopRecording();
+          }
         }
       }
     }
 
     // Also handle focus/blur events to prevent stuck recording
     function handleBlur() {
+      console.log("Window blur - cleaning up");
       if (spacebarDownRef.current && recording) {
         spacebarDownRef.current = false;
         stopRecording();
       }
     }
 
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("keyup", handleKeyUp);
+    console.log("Adding keyboard listeners");
+    document.addEventListener("keydown", handleKeyDown, true);
+    document.addEventListener("keyup", handleKeyUp, true);
     window.addEventListener("blur", handleBlur);
     
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("keyup", handleKeyUp);
+      console.log("Removing keyboard listeners");
+      document.removeEventListener("keydown", handleKeyDown, true);
+      document.removeEventListener("keyup", handleKeyUp, true);
       window.removeEventListener("blur", handleBlur);
     };
   }, [recording, connected, assistantSpeaking]);
