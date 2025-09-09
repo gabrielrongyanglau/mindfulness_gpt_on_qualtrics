@@ -23,21 +23,20 @@ export default function RealtimeMindfulness() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
 
-  // Speaking state timers
-  const speakDebounceRef = useRef<number | null>(null);
+  // Speaking state timers - removed speakDebounceRef as we'll use audio events
   const turnWatchdogRef = useRef<number | null>(null);
 
-  // (Legacy) streaming buffer (kept harmlessly; we now gate text until audio ends)
-  const assistantBufferRef = useRef<string>("");
-  const rafRef = useRef<number | null>(null);
-
-  // Hold assistant text until audio finishes
+  // Text buffering until audio completes
   const textHoldRef = useRef<string>("");
   const hadAudioThisTurnRef = useRef(false);
+  const audioPlayingRef = useRef(false);
 
   // Session tracking
   const sessionStartTimeRef = useRef<Date | null>(null);
   const waitingForFinalResponseRef = useRef(false);
+
+  // Spacebar state tracking
+  const spacebarDownRef = useRef(false);
 
   // Autoscroll
   const logEndRef = useRef<HTMLDivElement | null>(null);
@@ -111,8 +110,7 @@ export default function RealtimeMindfulness() {
       console.log(
         "User provided final response - session will complete after coach acknowledgment"
       );
-    setTimeout(downloadSessionData, 2000);
-
+      setTimeout(downloadSessionData, 2000);
     }
   }
 
@@ -131,22 +129,7 @@ export default function RealtimeMindfulness() {
     });
   }
 
-  // (Legacy) flush assistantBufferRef (safe no-op for our new gating)
-  function flushAssistantBuffer() {
-    const chunk = assistantBufferRef.current;
-    if (!chunk) return;
-    assistantBufferRef.current = "";
-    setLogs((L) => {
-      if (!L.length || L[L.length - 1].who !== "coach") {
-        return [...L, { who: "coach", text: chunk, timestamp: new Date() }];
-      }
-      const last = L[L.length - 1];
-      return [...L.slice(0, -1), { ...last, text: last.text + chunk }];
-    });
-    rafRef.current = null;
-  }
-
-  // ===== NEW: gate text; buffer deltas here and reveal after audio =====
+  // ===== Text buffering system - only show text after audio finishes =====
   function queueAssistantDelta(delta: string) {
     if (!delta) return;
     textHoldRef.current += delta;
@@ -155,6 +138,7 @@ export default function RealtimeMindfulness() {
   function revealAssistantText() {
     const chunk = textHoldRef.current.trim();
     if (!chunk) return;
+    
     setLogs((L) => {
       if (!L.length || L[L.length - 1].who !== "coach") {
         return [...L, { who: "coach", text: chunk, timestamp: new Date() }];
@@ -162,41 +146,39 @@ export default function RealtimeMindfulness() {
       const last = L[L.length - 1];
       return [...L.slice(0, -1), { ...last, text: last.text + chunk }];
     });
+    
+    // Check for session completion after revealing text
+    checkForSessionCompletion(chunk);
+    
     textHoldRef.current = "";
   }
 
-  function finishAssistantTurn() {
-    if (rafRef.current != null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    flushAssistantBuffer();
+  // --------- Audio event handlers ---------
+  function handleAudioStart() {
+    audioPlayingRef.current = true;
+    setAssistantSpeaking(true);
+    hadAudioThisTurnRef.current = true;
   }
 
-  // --------- Speaking state helpers ---------
-  function markAssistantSpeaking() {
-    setAssistantSpeaking(true);
-    if (speakDebounceRef.current) clearTimeout(speakDebounceRef.current);
-    speakDebounceRef.current = window.setTimeout(() => {
-      setAssistantSpeaking(false);
-      speakDebounceRef.current = null;
-    }, 2000);
+  function handleAudioEnd() {
+    audioPlayingRef.current = false;
+    setAssistantSpeaking(false);
+    
+    // Now that audio is done, reveal the text
+    revealAssistantText();
   }
 
   function startTurnWatchdog() {
     if (turnWatchdogRef.current) clearTimeout(turnWatchdogRef.current);
     turnWatchdogRef.current = window.setTimeout(() => {
       setAssistantSpeaking(false);
-      finishAssistantTurn();
+      audioPlayingRef.current = false;
+      revealAssistantText();
       turnWatchdogRef.current = null;
     }, 30000);
   }
 
   function clearTurnTimers() {
-    if (speakDebounceRef.current) {
-      clearTimeout(speakDebounceRef.current);
-      speakDebounceRef.current = null;
-    }
     if (turnWatchdogRef.current) {
       clearTimeout(turnWatchdogRef.current);
       turnWatchdogRef.current = null;
@@ -317,7 +299,7 @@ export default function RealtimeMindfulness() {
 
       const eventType = String(msg.type || "unknown");
 
-      // TEXT DELTAS -> buffer only (don't show yet)
+      // TEXT DELTAS -> buffer only (don't show until audio ends)
       if (
         eventType === "response.output_text.delta" ||
         eventType === "response.text.delta" ||
@@ -327,29 +309,27 @@ export default function RealtimeMindfulness() {
         const delta = extractAssistantDelta(msg);
         if (delta) {
           queueAssistantDelta(delta);
-          markAssistantSpeaking();
         }
         return;
       }
 
-      // AUDIO DELTAS -> mark speaking and note that this turn has audio
+      // AUDIO DELTAS -> mark that we have audio for this turn
       if (
         eventType.includes("audio.delta") ||
         eventType.includes("speech.delta") ||
         eventType === "response.output_audio.delta"
       ) {
         hadAudioThisTurnRef.current = true;
-        markAssistantSpeaking();
         return;
       }
 
-      // AUDIO DONE -> reveal buffered text now
+      // AUDIO DONE -> audio finished, but don't reveal text yet (wait for actual audio to finish playing)
       if (eventType === "response.output_audio.done") {
-        revealAssistantText();
+        // Audio data transmission is done, but we wait for the actual audio element to finish playing
         return;
       }
 
-      // TURN DONE -> if no audio, reveal now; then cleanup
+      // TURN DONE -> if no audio was sent, reveal text immediately
       if (
         eventType === "response.done" ||
         eventType === "response.completed" ||
@@ -359,17 +339,16 @@ export default function RealtimeMindfulness() {
         const finalText = extractAssistantFinal(msg);
         if (finalText) {
           queueAssistantDelta(finalText);
-          checkForSessionCompletion(finalText);
         }
 
+        // If no audio was sent in this turn, reveal text immediately
         if (!hadAudioThisTurnRef.current) {
           revealAssistantText();
+          setAssistantSpeaking(false);
         }
+        
         hadAudioThisTurnRef.current = false;
-
-        setAssistantSpeaking(false);
         clearTurnTimers();
-        finishAssistantTurn();
         return;
       }
 
@@ -377,6 +356,7 @@ export default function RealtimeMindfulness() {
         console.error("API Error:", msg.error);
         setAssistantSpeaking(false);
         clearTurnTimers();
+        revealAssistantText(); // Show any pending text on error
       }
     };
   }
@@ -410,10 +390,14 @@ export default function RealtimeMindfulness() {
         const el = remoteAudioRef.current;
         if (el) {
           el.srcObject = e.streams[0];
+          
+          // Set up audio event listeners
+          el.onplay = handleAudioStart;
+          el.onended = handleAudioEnd;
+          el.onpause = handleAudioEnd;
+          
           el.play().catch((err) => console.warn("Audio play failed:", err));
         }
-        const track = e.track;
-        track.onended = () => setAssistantSpeaking(false);
       };
 
       pc.ondatachannel = (ev) => bindDataChannel(ev.channel);
@@ -452,11 +436,12 @@ export default function RealtimeMindfulness() {
       setSessionComplete(false);
       sessionStartTimeRef.current = new Date();
 
-      // seed greeting immediately (we're buffering deltas now)
-      queueAssistantDelta(
-        "Hi! I'm your mindfulness coach. Tap 'Speak' (or hold Space) to share your thoughts, then release to send."
-      );
-      revealAssistantText();
+      // Show greeting immediately (no audio for this one)
+      setLogs([{
+        who: "coach",
+        text: "Hi! I'm your mindfulness coach. Hold Space bar to share your thoughts, then release to send.",
+        timestamp: new Date()
+      }]);
 
     } catch (e: any) {
       console.error("Connection error:", e);
@@ -477,6 +462,8 @@ export default function RealtimeMindfulness() {
 
     outboundQueueRef.current = [];
     dcOpenRef.current = false;
+    audioPlayingRef.current = false;
+    spacebarDownRef.current = false;
 
     if (dcRef.current) {
       try {
@@ -495,8 +482,10 @@ export default function RealtimeMindfulness() {
     setConnected(false);
   }
 
-  // --------- Recording ---------
+  // --------- Recording (Spacebar only) ---------
   async function startRecording() {
+    if (!connected || assistantSpeaking || recording) return;
+    
     try {
       const mic = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -534,7 +523,6 @@ export default function RealtimeMindfulness() {
             handleUserResponse(userText);
 
             ensureCoachLine();
-            setAssistantSpeaking(true);
             startTurnWatchdog();
 
             sendRealtime({
@@ -576,16 +564,9 @@ export default function RealtimeMindfulness() {
   }
 
   function stopRecording() {
-    if (!mediaRecorderRef.current) return;
-    if (mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
-    }
+    if (!mediaRecorderRef.current || mediaRecorderRef.current.state === "inactive") return;
+    mediaRecorderRef.current.stop();
     setRecording(false);
-  }
-
-  function toggleRecording() {
-    if (!connected || assistantSpeaking) return;
-    recording ? stopRecording() : startRecording();
   }
 
   function clearLogs() {
@@ -607,25 +588,57 @@ export default function RealtimeMindfulness() {
     downloadSessionData();
   }
 
-  // ============ KEYBOARD LISTENERS (SPACE BAR PRESS & HOLD) ============
+  // ============ FIXED KEYBOARD LISTENERS ============
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.code === "Space" && !e.repeat && !recording && connected && !assistantSpeaking) {
+      // Prevent handling if user is typing in an input field
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      
+      if (e.code === "Space") {
         e.preventDefault();
-        startRecording();
+        
+        // Only start recording if spacebar wasn't already down
+        if (!spacebarDownRef.current && connected && !assistantSpeaking && !recording) {
+          spacebarDownRef.current = true;
+          startRecording();
+        }
       }
     }
+
     function handleKeyUp(e: KeyboardEvent) {
-      if (e.code === "Space" && recording) {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      
+      if (e.code === "Space") {
         e.preventDefault();
+        
+        // Only stop if spacebar was down and we're recording
+        if (spacebarDownRef.current && recording) {
+          spacebarDownRef.current = false;
+          stopRecording();
+        }
+      }
+    }
+
+    // Also handle focus/blur events to prevent stuck recording
+    function handleBlur() {
+      if (spacebarDownRef.current && recording) {
+        spacebarDownRef.current = false;
         stopRecording();
       }
     }
+
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", handleBlur);
+    
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", handleBlur);
     };
   }, [recording, connected, assistantSpeaking]);
   // ====================================================================
@@ -641,27 +654,31 @@ export default function RealtimeMindfulness() {
 
       <div className="flex-1 flex flex-col items-center justify-center">
         {connected && (
-          <div className="flex gap-3 mb-6 items-center justify-center">
-            <button
-              onClick={toggleRecording}
-              disabled={assistantSpeaking}
-              className={`px-6 py-3 rounded-2xl font-semibold shadow-lg transition-all ${
-                recording
-                  ? "bg-amber-500 hover:bg-amber-600 text-black animate-pulse"
-                  : assistantSpeaking
-                  ? "bg-neutral-700 text-neutral-400 cursor-not-allowed opacity-50"
-                  : "bg-blue-600 hover:bg-blue-700 text-white"
-              }`}
-              title={
-                assistantSpeaking ? "Please wait for coach to finish speaking" : "Record your message"
-              }
-            >
-              {recording
-                ? "🛑 Release Space to Stop"
+          <div className="text-center mb-6">
+            <div className={`inline-flex items-center gap-3 px-8 py-4 rounded-3xl text-lg font-semibold shadow-lg transition-all ${
+              recording
+                ? "bg-amber-500 text-black animate-pulse"
                 : assistantSpeaking
-                ? "🎧 Coach Speaking..."
-                : "🎙️ Hold Space to Speak"}
-            </button>
+                ? "bg-neutral-700 text-neutral-400"
+                : "bg-blue-600 text-white"
+            }`}>
+              <div className={`w-3 h-3 rounded-full ${
+                recording ? "bg-red-500 animate-pulse" : 
+                assistantSpeaking ? "bg-cyan-400 animate-pulse" : "bg-green-400"
+              }`} />
+              <span>
+                {recording
+                  ? "🎙️ Recording... Release Space to Send"
+                  : assistantSpeaking
+                  ? "🎧 Coach Speaking..."
+                  : "💬 Hold Space Bar to Speak"}
+              </span>
+            </div>
+            {!recording && !assistantSpeaking && (
+              <p className="text-neutral-500 text-sm mt-2">
+                Press and hold Space bar, speak your message, then release
+              </p>
+            )}
           </div>
         )}
 
@@ -676,22 +693,13 @@ export default function RealtimeMindfulness() {
           </div>
         )}
 
-        {assistantSpeaking && (
-          <div className="text-center mb-4">
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-cyan-500/10 border border-cyan-500/20">
-              <div className="w-2 h-2 bg-cyan-400 rounded-full animate-pulse" />
-              <span className="text-cyan-300 text-sm font-medium">Coach is speaking...</span>
-            </div>
-          </div>
-        )}
-
         <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 backdrop-blur-sm shadow-2xl w-full max-w-4xl">
           <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
             {logs.length === 0 && (
               <div className="text-center py-8">
                 <p className="text-neutral-500 text-lg">
                   {connected
-                    ? "Ready to chat! Hold Space (or click) to start your message."
+                    ? "Ready to chat! Hold Space bar to start your message."
                     : "Connect to begin your mindfulness session."}
                 </p>
               </div>
@@ -772,8 +780,7 @@ export default function RealtimeMindfulness() {
         </div>
 
         <footer className="text-xs text-neutral-500 text-center">
-          Audio is processed locally and only sent when you stop recording. Session data will be
-          downloaded automatically when the session completes.
+          Audio responses will play first, then text will appear. Hold Space bar to record your voice.
         </footer>
       </div>
 
