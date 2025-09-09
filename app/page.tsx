@@ -487,7 +487,16 @@ export default function RealtimeMindfulness() {
 
   // --------- Recording (Spacebar only) ---------
   async function startRecording() {
-    if (!connected || assistantSpeaking || recording) return;
+    console.log("startRecording called - connected:", connected, "assistantSpeaking:", assistantSpeaking, "recording:", recording);
+    
+    if (!connected || recording) return;
+    
+    // Force reset assistant speaking state if needed
+    if (assistantSpeaking) {
+      console.log("Force resetting assistantSpeaking state");
+      setAssistantSpeaking(false);
+      audioPlayingRef.current = false;
+    }
     
     try {
       const mic = await navigator.mediaDevices.getUserMedia({
