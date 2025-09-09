@@ -460,10 +460,13 @@ export default function RealtimeMindfulness() {
     setAssistantSpeaking(false);
     clearTurnTimers();
 
+    // Reset all state
     outboundQueueRef.current = [];
     dcOpenRef.current = false;
     audioPlayingRef.current = false;
     spacebarDownRef.current = false;
+    hadAudioThisTurnRef.current = false;
+    textHoldRef.current = "";
 
     if (dcRef.current) {
       try {
