@@ -329,7 +329,7 @@ export default function RealtimeMindfulness() {
         return;
       }
 
-      // TURN DONE -> if no audio was sent, reveal text immediately
+      // TURN DONE -> handle completion properly
       if (
         eventType === "response.done" ||
         eventType === "response.completed" ||
@@ -341,10 +341,17 @@ export default function RealtimeMindfulness() {
           queueAssistantDelta(finalText);
         }
 
+        console.log("Turn done - hadAudio:", hadAudioThisTurnRef.current, "audioPlaying:", audioPlayingRef.current);
+
         // If no audio was sent in this turn, reveal text immediately
+        // If audio was sent, wait for the audio element's onended event
         if (!hadAudioThisTurnRef.current) {
+          console.log("No audio in turn - revealing text immediately");
           revealAssistantText();
           setAssistantSpeaking(false);
+        } else {
+          console.log("Audio in turn - waiting for audio to finish playing");
+          // Text will be revealed when handleAudioEnd() is called
         }
         
         hadAudioThisTurnRef.current = false;
