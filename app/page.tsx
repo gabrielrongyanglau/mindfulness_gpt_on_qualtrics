@@ -111,7 +111,8 @@ export default function RealtimeMindfulness() {
       console.log(
         "User provided final response - session will complete after coach acknowledgment"
       );
-      setTimeout(downloadSessionData(), 2000);
+    setTimeout(downloadSessionData, 2000);
+
     }
   }
 
