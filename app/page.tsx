@@ -137,6 +137,7 @@ export default function RealtimeMindfulness() {
 
   function revealAssistantText() {
     const chunk = textHoldRef.current.trim();
+    console.log("revealAssistantText called - text length:", chunk.length);
     if (!chunk) return;
     
     setLogs((L) => {
@@ -825,7 +826,7 @@ export default function RealtimeMindfulness() {
         </div>
 
         <footer className="text-xs text-neutral-500 text-center">
-          Audio responses will play first, then text will appear. Hold Space bar to record your voice.
+          Audio responses will play first, then text will appear. Press Space once to start recording, press again to stop.
         </footer>
       </div>
 
