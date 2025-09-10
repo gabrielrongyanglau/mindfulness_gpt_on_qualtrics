@@ -23,7 +23,7 @@ export default function RealtimeMindfulness() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
 
-  // Speaking state timers - removed speakDebounceRef as we'll use audio events
+  // Speaking state timers
   const turnWatchdogRef = useRef<number | null>(null);
 
   // Text buffering until audio completes
@@ -38,11 +38,61 @@ export default function RealtimeMindfulness() {
   // Spacebar state tracking
   const spacebarDownRef = useRef(false);
 
+  // Audio context for beep sounds
+  const audioContextRef = useRef<AudioContext | null>(null);
+
   // Autoscroll
   const logEndRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
+
+  // --------- Audio beep functions ---------
+  function initAudioContext() {
+    if (!audioContextRef.current) {
+      audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+    }
+    return audioContextRef.current;
+  }
+
+  function playBeep(frequency: number = 800, duration: number = 200) {
+    try {
+      const audioContext = initAudioContext();
+      
+      // Resume context if it's suspended (required by browsers)
+      if (audioContext.state === 'suspended') {
+        audioContext.resume();
+      }
+
+      const oscillator = audioContext.createOscillator();
+      const gainNode = audioContext.createGain();
+
+      oscillator.connect(gainNode);
+      gainNode.connect(audioContext.destination);
+
+      oscillator.frequency.setValueAtTime(frequency, audioContext.currentTime);
+      oscillator.type = 'sine';
+
+      // Smooth volume envelope
+      gainNode.gain.setValueAtTime(0, audioContext.currentTime);
+      gainNode.gain.linearRampToValueAtTime(0.1, audioContext.currentTime + 0.01);
+      gainNode.gain.linearRampToValueAtTime(0.1, audioContext.currentTime + duration / 1000 - 0.01);
+      gainNode.gain.linearRampToValueAtTime(0, audioContext.currentTime + duration / 1000);
+
+      oscillator.start(audioContext.currentTime);
+      oscillator.stop(audioContext.currentTime + duration / 1000);
+    } catch (error) {
+      console.warn("Could not play beep sound:", error);
+    }
+  }
+
+  function playStartBeep() {
+    playBeep(800, 150); // Higher pitch for start
+  }
+
+  function playStopBeep() {
+    playBeep(400, 150); // Lower pitch for stop
+  }
 
   // --------- Session completion detection and download ---------
   function downloadSessionData() {
@@ -129,7 +179,7 @@ export default function RealtimeMindfulness() {
     });
   }
 
-  // ===== Text buffering system - only show text after audio finishes =====
+  // ===== Enhanced text buffering system =====
   function queueAssistantDelta(delta: string) {
     if (!delta) return;
     textHoldRef.current += delta;
@@ -137,7 +187,14 @@ export default function RealtimeMindfulness() {
 
   function revealAssistantText() {
     const chunk = textHoldRef.current.trim();
-    console.log("revealAssistantText called - text length:", chunk.length);
+    console.log("revealAssistantText called - text length:", chunk.length, "audioPlaying:", audioPlayingRef.current);
+    
+    // CRITICAL: Only reveal text if audio is NOT currently playing
+    if (audioPlayingRef.current) {
+      console.log("Audio still playing - NOT revealing text yet");
+      return;
+    }
+    
     if (!chunk) return;
     
     setLogs((L) => {
@@ -154,24 +211,34 @@ export default function RealtimeMindfulness() {
     textHoldRef.current = "";
   }
 
-  // --------- Audio event handlers ---------
+  // --------- Enhanced audio event handlers ---------
   function handleAudioStart() {
+    console.log("Audio started playing");
     audioPlayingRef.current = true;
     setAssistantSpeaking(true);
     hadAudioThisTurnRef.current = true;
   }
 
   function handleAudioEnd() {
+    console.log("Audio finished playing - now revealing text");
     audioPlayingRef.current = false;
     setAssistantSpeaking(false);
     
-    // Now that audio is done, reveal the text
+    // Now that audio is completely done, reveal the text
+    revealAssistantText();
+  }
+
+  function handleAudioError() {
+    console.log("Audio error - revealing text");
+    audioPlayingRef.current = false;
+    setAssistantSpeaking(false);
     revealAssistantText();
   }
 
   function startTurnWatchdog() {
     if (turnWatchdogRef.current) clearTimeout(turnWatchdogRef.current);
     turnWatchdogRef.current = window.setTimeout(() => {
+      console.log("Turn watchdog timeout - cleaning up");
       setAssistantSpeaking(false);
       audioPlayingRef.current = false;
       revealAssistantText();
@@ -324,9 +391,9 @@ export default function RealtimeMindfulness() {
         return;
       }
 
-      // AUDIO DONE -> audio finished, but don't reveal text yet (wait for actual audio to finish playing)
+      // AUDIO DONE -> audio data transmission finished
       if (eventType === "response.output_audio.done") {
-        // Audio data transmission is done, but we wait for the actual audio element to finish playing
+        console.log("Audio data transmission complete");
         return;
       }
 
@@ -345,14 +412,14 @@ export default function RealtimeMindfulness() {
         console.log("Turn done - hadAudio:", hadAudioThisTurnRef.current, "audioPlaying:", audioPlayingRef.current);
 
         // If no audio was sent in this turn, reveal text immediately
-        // If audio was sent, wait for the audio element's onended event
+        // If audio was sent, wait for the actual audio element to finish playing
         if (!hadAudioThisTurnRef.current) {
           console.log("No audio in turn - revealing text immediately");
           revealAssistantText();
           setAssistantSpeaking(false);
         } else {
-          console.log("Audio in turn - waiting for audio to finish playing");
-          // Text will be revealed when handleAudioEnd() is called
+          console.log("Audio in turn - waiting for audio element to finish playing");
+          // Text will be revealed when handleAudioEnd() is called by the audio element
         }
         
         hadAudioThisTurnRef.current = false;
@@ -363,6 +430,7 @@ export default function RealtimeMindfulness() {
       if (eventType === "error") {
         console.error("API Error:", msg.error);
         setAssistantSpeaking(false);
+        audioPlayingRef.current = false;
         clearTurnTimers();
         revealAssistantText(); // Show any pending text on error
       }
@@ -399,12 +467,18 @@ export default function RealtimeMindfulness() {
         if (el) {
           el.srcObject = e.streams[0];
           
-          // Set up audio event listeners
+          // Enhanced audio event listeners
+          el.onloadstart = () => console.log("Audio load start");
+          el.oncanplay = () => console.log("Audio can play");
           el.onplay = handleAudioStart;
           el.onended = handleAudioEnd;
           el.onpause = handleAudioEnd;
+          el.onerror = handleAudioError;
           
-          el.play().catch((err) => console.warn("Audio play failed:", err));
+          el.play().catch((err) => {
+            console.warn("Audio play failed:", err);
+            handleAudioError();
+          });
         }
       };
 
@@ -493,20 +567,25 @@ export default function RealtimeMindfulness() {
     setConnected(false);
   }
 
-  // --------- Recording (Spacebar only) ---------
+  // --------- Enhanced recording with beeps and speaking state check ---------
   async function startRecording() {
     console.log("startRecording called - connected:", connected, "assistantSpeaking:", assistantSpeaking, "recording:", recording);
     
-    if (!connected || recording) return;
-    
-    // Force reset assistant speaking state if needed
-    if (assistantSpeaking) {
-      console.log("Force resetting assistantSpeaking state");
-      setAssistantSpeaking(false);
-      audioPlayingRef.current = false;
+    // CRITICAL: Prevent recording if assistant is speaking or already recording
+    if (!connected || recording || assistantSpeaking || audioPlayingRef.current) {
+      console.log("Recording blocked:", {
+        connected,
+        recording,
+        assistantSpeaking,
+        audioPlaying: audioPlayingRef.current
+      });
+      return;
     }
     
     try {
+      // Play start beep
+      playStartBeep();
+      
       const mic = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
@@ -527,6 +606,9 @@ export default function RealtimeMindfulness() {
       };
 
       mr.onstop = async () => {
+        // Play stop beep
+        playStopBeep();
+        
         try {
           const blob = new Blob(chunksRef.current, { type: "audio/webm" });
           const fd = new FormData();
@@ -608,7 +690,7 @@ export default function RealtimeMindfulness() {
     downloadSessionData();
   }
 
-  // ============ SIMPLIFIED KEYBOARD LISTENERS FOR DEBUGGING ============
+  // ============ Enhanced keyboard listeners with speaking state check ============
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       console.log("Key down:", e.code, "Target:", e.target);
@@ -627,19 +709,29 @@ export default function RealtimeMindfulness() {
         console.log("State check:", {
           connected,
           assistantSpeaking,
+          audioPlaying: audioPlayingRef.current,
           recording,
           spacebarDown: spacebarDownRef.current
         });
         
-        if (!spacebarDownRef.current && connected) {
+        // ENHANCED: Check multiple conditions including audio playing state
+        if (!spacebarDownRef.current && connected && !assistantSpeaking && !audioPlayingRef.current) {
           console.log("Starting recording...");
           spacebarDownRef.current = true;
           startRecording();
         } else {
           console.log("Recording blocked:", {
             alreadyDown: spacebarDownRef.current,
-            notConnected: !connected
+            notConnected: !connected,
+            assistantSpeaking,
+            audioPlaying: audioPlayingRef.current
           });
+          
+          // Optional: Play a different sound to indicate recording is blocked
+          if (assistantSpeaking || audioPlayingRef.current) {
+            // Could play a "blocked" sound here if desired
+            console.log("Cannot record while assistant is speaking");
+          }
         }
       }
     }
@@ -687,7 +779,6 @@ export default function RealtimeMindfulness() {
       window.removeEventListener("blur", handleBlur);
     };
   }, [recording, connected, assistantSpeaking]);
-  // ====================================================================
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col p-6">
@@ -723,6 +814,11 @@ export default function RealtimeMindfulness() {
             {!recording && !assistantSpeaking && (
               <p className="text-neutral-500 text-sm mt-2">
                 Press and hold Space bar, speak your message, then release
+              </p>
+            )}
+            {assistantSpeaking && (
+              <p className="text-neutral-500 text-sm mt-2">
+                Please wait for the coach to finish speaking before recording
               </p>
             )}
           </div>
@@ -826,7 +922,8 @@ export default function RealtimeMindfulness() {
         </div>
 
         <footer className="text-xs text-neutral-500 text-center">
-          Audio responses will play first, then text will appear. Press Space once to start recording, press again to stop.
+          Audio responses will play first, then text will appear. Recording is disabled while coach is speaking. 
+          Listen for beep sounds when starting/stopping recording.
         </footer>
       </div>
 
