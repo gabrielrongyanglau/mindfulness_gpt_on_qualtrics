@@ -886,12 +886,21 @@ export default function RealtimeMindfulness() {
                 {connecting ? "Connecting..." : "🎙️ Connect & Start"}
               </button>
             ) : (
-              <button
-                onClick={disconnect}
-                className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-medium shadow transition-colors"
-              >
-                📞 Disconnect
-              </button>
+              <div className="flex gap-2">
+                <button
+                  onClick={disconnect}
+                  className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-medium shadow transition-colors"
+                >
+                  📞 Disconnect
+                </button>
+                <button
+                  onClick={forceResetSpeakingState}
+                  className="px-3 py-2 rounded-2xl bg-yellow-600 hover:bg-yellow-700 text-white font-medium shadow transition-colors text-sm"
+                  title="Reset if stuck in speaking state"
+                >
+                  🔄 Reset
+                </button>
+              </div>
             )}
           </div>
 
