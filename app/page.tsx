@@ -778,7 +778,7 @@ export default function RealtimeMindfulness() {
       document.removeEventListener("keyup", handleKeyUp, true);
       window.removeEventListener("blur", handleBlur);
     };
-  }, [recording, connected, assistantSpeaking]);
+  }, [recording, connected, assistantSpeaking, startRecording, stopRecording]);
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col p-6">
