@@ -24,9 +24,9 @@ export default function RealtimeMindfulness() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
 
-  // Speaking state timers
-  const speakDebounceRef = useRef<number | null>(null);
-  const turnWatchdogRef = useRef<number | null>(null);
+  // Speaking state timers - Fixed type
+  const speakDebounceRef = useRef<NodeJS.Timeout | null>(null);
+  const turnWatchdogRef = useRef<NodeJS.Timeout | null>(null);
 
   // Streaming text plumbing
   const assistantBufferRef = useRef<string>("");
@@ -127,8 +127,7 @@ export default function RealtimeMindfulness() {
     }
 
     // Check for session completion signal after final response
-    if (finalText.includes("session has ended")) {
-    if (finalText.includes("SESSION_COMPLETE")) {
+    if (finalText.includes("session has ended") || finalText.includes("SESSION_COMPLETE")) {
       setSessionComplete(true);
       waitingForFinalResponseRef.current = false;
       // Trigger download after ensuring all messages including final user response are logged
@@ -197,7 +196,7 @@ export default function RealtimeMindfulness() {
   function markAssistantSpeaking() {
     setAssistantSpeaking(true);
     if (speakDebounceRef.current) clearTimeout(speakDebounceRef.current);
-    speakDebounceRef.current = window.setTimeout(() => {
+    speakDebounceRef.current = setTimeout(() => {
       setAssistantSpeaking(false);
       speakDebounceRef.current = null;
     }, 2000);
@@ -205,7 +204,7 @@ export default function RealtimeMindfulness() {
 
   function startTurnWatchdog() {
     if (turnWatchdogRef.current) clearTimeout(turnWatchdogRef.current);
-    turnWatchdogRef.current = window.setTimeout(() => {
+    turnWatchdogRef.current = setTimeout(() => {
       setAssistantSpeaking(false);
       finishAssistantTurn();
       turnWatchdogRef.current = null;
@@ -623,23 +622,16 @@ export default function RealtimeMindfulness() {
     recording ? stopRecording() : startRecording();
   }
 
-  function clearLogs() {
-    setLogs([]);
-    setSessionComplete(false);
-    sessionStartTimeRef.current = null;
-    waitingForFinalResponseRef.current = false;
-  }
-
-  function formatTime(date: Date) {
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  }
-
   function handleManualDownload() {
     if (logs.length === 0) {
       alert("No conversation data to download yet.");
       return;
     }
     downloadSessionData();
+  }
+
+  function formatTime(date: Date) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
 
   return (
