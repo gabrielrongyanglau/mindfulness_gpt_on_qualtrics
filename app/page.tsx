@@ -589,14 +589,30 @@ export default function RealtimeMindfulness() {
       setSessionComplete(false);
       sessionStartTimeRef.current = new Date();
 
-      // Show greeting immediately (no audio for this one)
-      setLogs([
-        {
-          who: "coach",
-          text: "Hi! I'm your mindfulness coach. Press Space bar to record your thoughts, press again to send.",
-          timestamp: new Date(),
-        },
-      ]);
+      // FIXED: Explicitly reset all audio/speaking states before showing greeting
+      console.log("🔧 Resetting audio states for greeting message");
+      setAssistantSpeaking(false);
+      audioPlayingRef.current = false;
+      hadAudioThisTurnRef.current = false;
+      vadArmedRef.current = false;
+      vadSilenceMsRef.current = 0;
+      clearTurnTimers();
+      
+      // Clear any buffered text
+      textHoldRef.current = "";
+
+      // Show greeting after a brief delay to ensure all states are settled
+      setTimeout(() => {
+        setLogs([
+          {
+            who: "coach",
+            text: "Hi! I'm your mindfulness coach. Press Space bar to record your thoughts, press again to send.",
+            timestamp: new Date(),
+          },
+        ]);
+        setDebugInfo("✅ Connected - Ready to record!");
+      }, 100);
+
     } catch (e: any) {
       console.error("Connection error:", e);
       alert(e?.message || "Failed to connect");
