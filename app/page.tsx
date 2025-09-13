@@ -1,4 +1,3 @@
-
 "use client";
 import React, { useEffect, useRef, useState } from "react";
 
@@ -11,6 +10,7 @@ export default function RealtimeMindfulness() {
   const [assistantSpeaking, setAssistantSpeaking] = useState(false);
   const [logs, setLogs] = useState<Log[]>([]);
   const [sessionComplete, setSessionComplete] = useState(false);
+  const [spacePressed, setSpacePressed] = useState(false);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -41,6 +41,37 @@ export default function RealtimeMindfulness() {
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
+
+  // --------- Spacebar handling ---------
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Only handle spacebar if connected and not already recording
+      if (e.code === 'Space' && connected && !recording && !assistantSpeaking) {
+        e.preventDefault(); // Prevent page scroll
+        setSpacePressed(true);
+        startRecording();
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      // Only handle spacebar if currently recording
+      if (e.code === 'Space' && recording) {
+        e.preventDefault(); // Prevent page scroll
+        setSpacePressed(false);
+        stopRecording();
+      }
+    };
+
+    // Add event listeners
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+
+    // Cleanup
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, [connected, recording, assistantSpeaking]);
 
   // --------- Session completion detection and download ---------
   function downloadSessionData() {
@@ -88,7 +119,7 @@ export default function RealtimeMindfulness() {
     console.log(`Session data downloaded as ${filename}`);
   }
 
-function checkForSessionCompletion(finalText: string) {
+  function checkForSessionCompletion(finalText: string) {
     // Check if coach sent the final closing message
     if (finalText.includes("slowly open your eyes")) {
       waitingForFinalResponseRef.current = true;
@@ -453,7 +484,7 @@ function checkForSessionCompletion(finalText: string) {
 
       sessionStartTimeRef.current = new Date();
 
-      queueAssistantDelta("Hi! I'm your mindfulness coach. Tap 'Speak' to share your thoughts, then 'Stop' to send your message.");
+      queueAssistantDelta("Hi! I'm your mindfulness coach. Hold the spacebar to speak, then release to send your message.");
       finishAssistantTurn();
 
     } catch (e: any) {
@@ -624,25 +655,39 @@ function checkForSessionCompletion(finalText: string) {
 
       <div className="flex-1 flex flex-col items-center justify-center">
         {connected && (
-          <div className="flex gap-3 mb-6 items-center justify-center">
+          <div className="flex flex-col gap-3 mb-6 items-center justify-center">
+            <div className={`px-8 py-4 rounded-2xl font-semibold shadow-lg transition-all flex items-center gap-3 ${
+              spacePressed
+                ? "bg-amber-500 text-black animate-pulse scale-105"
+                : assistantSpeaking
+                ? "bg-neutral-700 text-neutral-400 opacity-50"
+                : "bg-blue-600 text-white"
+            }`}>
+              <div className="flex items-center gap-2">
+                <kbd className="px-3 py-1 bg-black/20 rounded text-sm font-mono">SPACE</kbd>
+                <span>
+                  {spacePressed 
+                    ? "🛑 Recording... (Release to send)" 
+                    : assistantSpeaking 
+                    ? "🎧 Coach Speaking..." 
+                    : "Hold to Speak"
+                  }
+                </span>
+              </div>
+            </div>
+            
+            {/* Alternative button for mobile/touch devices */}
             <button
               onClick={toggleRecording}
               disabled={assistantSpeaking}
-              className={`px-6 py-3 rounded-2xl font-semibold shadow-lg transition-all ${
+              className={`px-4 py-2 rounded-xl text-sm font-medium transition-all md:hidden ${
                 recording
-                  ? "bg-amber-500 hover:bg-amber-600 text-black animate-pulse"
-                  : assistantSpeaking
-                  ? "bg-neutral-700 text-neutral-400 cursor-not-allowed opacity-50"
-                  : "bg-blue-600 hover:bg-blue-700 text-white"
+                  ? "bg-amber-500/80 text-black"
+                  : "bg-blue-600/80 text-white"
               }`}
-              title={assistantSpeaking ? "Please wait for coach to finish speaking" : "Record your message"}
+              title="For touch devices"
             >
-              {recording 
-                ? "🛑 Stop Recording" 
-                : assistantSpeaking 
-                ? "🎧 Coach Speaking..." 
-                : "🎙️ Speak"
-              }
+              {recording ? "Tap to Stop" : "Tap to Record"}
             </button>
           </div>
         )}
@@ -671,7 +716,7 @@ function checkForSessionCompletion(finalText: string) {
               <div className="text-center py-8">
                 <p className="text-neutral-500 text-lg">
                   {connected 
-                    ? "Ready to chat! Click 'Speak' to start your conversation."
+                    ? "Ready to chat! Hold the spacebar to start speaking."
                     : "Connect to begin your mindfulness session."
                   }
                 </p>
@@ -760,7 +805,7 @@ function checkForSessionCompletion(finalText: string) {
         </div>
 
         <footer className="text-xs text-neutral-500 text-center">
-          Audio is processed locally and only sent when you stop recording. Session data will be downloaded automatically when the session completes.
+          Hold spacebar to record, release to send. Audio is processed locally. Session data downloads automatically when complete.
         </footer>
       </div>
 
