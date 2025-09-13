@@ -1,3 +1,4 @@
+
 "use client";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
@@ -34,9 +35,6 @@ export default function RealtimeMindfulness() {
   // Session tracking
   const sessionStartTimeRef = useRef<Date | null>(null);
   const waitingForFinalResponseRef = useRef(false);
-
-  // Spacebar state tracking
-  const spacebarDownRef = useRef(false);
 
   // Audio context for beep sounds
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -592,7 +590,7 @@ export default function RealtimeMindfulness() {
       setLogs([
         {
           who: "coach",
-          text: "Hi! I'm your mindfulness coach. Hold Space bar to share your thoughts, then release to send.",
+          text: "Hi! I'm your mindfulness coach. Press Space bar to record your thoughts, press again to send.",
           timestamp: new Date(),
         },
       ]);
@@ -617,7 +615,6 @@ export default function RealtimeMindfulness() {
     outboundQueueRef.current = [];
     dcOpenRef.current = false;
     audioPlayingRef.current = false;
-    spacebarDownRef.current = false;
     hadAudioThisTurnRef.current = false;
     textHoldRef.current = "";
     stopVAD();
@@ -639,7 +636,7 @@ export default function RealtimeMindfulness() {
     setConnected(false);
   }
 
-  // --------- Reset button handler (fixes your TS error) ---------
+  // --------- Reset button handler ---------
   function forceResetSpeakingState() {
     console.log("Force reset speaking state");
     setAssistantSpeaking(false);
@@ -649,7 +646,7 @@ export default function RealtimeMindfulness() {
     revealAssistantText();
   }
 
-  // --------- Enhanced recording with beeps and speaking state check ---------
+  // --------- Enhanced recording with beeps and toggle mode ---------
   const startRecording = useCallback(async () => {
     console.log(
       "startRecording called - connected:",
@@ -780,7 +777,7 @@ export default function RealtimeMindfulness() {
     downloadSessionData();
   }
 
-  // ============ Keyboard listeners with speaking state check ============
+  // ============ Keyboard listeners with toggle mode ============
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       // Prevent handling if user is typing in an input field
@@ -792,13 +789,23 @@ export default function RealtimeMindfulness() {
         e.preventDefault();
         e.stopPropagation();
 
-        // Check conditions including audio playing
-        if (!spacebarDownRef.current && connected && !assistantSpeaking && !audioPlayingRef.current) {
-          spacebarDownRef.current = true;
+        // Only handle keydown once per press (ignore repeating keydown events)
+        if (e.repeat) return;
+
+        if (!connected || assistantSpeaking || audioPlayingRef.current) {
+          console.log("Cannot record: not connected or assistant speaking");
+          return;
+        }
+
+        // Toggle recording state
+        if (!recording) {
+          // Start recording
+          console.log("Space pressed - starting recording");
           startRecording();
         } else {
-          // Optional: could play a short "blocked" tone
-          // console.log("Cannot record while assistant is speaking or not connected");
+          // Stop recording
+          console.log("Space pressed - stopping recording");
+          stopRecording();
         }
       }
     }
@@ -811,20 +818,14 @@ export default function RealtimeMindfulness() {
       if (e.code === "Space" || e.key === " ") {
         e.preventDefault();
         e.stopPropagation();
-
-        if (spacebarDownRef.current) {
-          spacebarDownRef.current = false;
-          if (recording) {
-            stopRecording();
-          }
-        }
+        // No action needed on keyup in toggle mode
       }
     }
 
-    // Prevent stuck recording on blur
+    // Handle window blur to stop recording if active
     function handleBlur() {
-      if (spacebarDownRef.current && recording) {
-        spacebarDownRef.current = false;
+      if (recording) {
+        console.log("Window blur - stopping recording");
         stopRecording();
       }
     }
@@ -868,14 +869,14 @@ export default function RealtimeMindfulness() {
               />
               <span>
                 {recording
-                  ? "🎙️ Recording... Release Space to Send"
+                  ? "🎙️ Recording... Press Space Again to Send"
                   : assistantSpeaking
                   ? "🎧 Coach Speaking..."
-                  : "💬 Hold Space Bar to Speak"}
+                  : "💬 Press Space Bar to Record"}
               </span>
             </div>
             {!recording && !assistantSpeaking && (
-              <p className="text-neutral-500 text-sm mt-2">Press and hold Space bar, speak your message, then release</p>
+              <p className="text-neutral-500 text-sm mt-2">Press Space bar to start recording, press again to send</p>
             )}
             {assistantSpeaking && (
               <p className="text-neutral-500 text-sm mt-2">Please wait for the coach to finish speaking before recording</p>
@@ -897,7 +898,7 @@ export default function RealtimeMindfulness() {
             {logs.length === 0 && (
               <div className="text-center py-8">
                 <p className="text-neutral-500 text-lg">
-                  {connected ? "Ready to chat! Hold Space bar to start your message." : "Connect to begin your mindfulness session."}
+                  {connected ? "Ready to chat! Press Space bar to start your message." : "Connect to begin your mindfulness session."}
                 </p>
               </div>
             )}
@@ -978,8 +979,7 @@ export default function RealtimeMindfulness() {
         </div>
 
         <footer className="text-xs text-neutral-500 text-center">
-          Audio responses will play first, then text will appear. Recording is disabled while coach is speaking. Listen for
-          beep sounds when starting/stopping recording.
+          Audio responses will play first, then text will appear. Recording is disabled while coach is speaking. Press Space to start/stop recording - listen for beep sounds.
         </footer>
       </div>
 
