@@ -1,4 +1,3 @@
-
 "use client";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
@@ -11,6 +10,10 @@ export default function RealtimeMindfulness() {
   const [assistantSpeaking, setAssistantSpeaking] = useState(false);
   const [logs, setLogs] = useState<Log[]>([]);
   const [sessionComplete, setSessionComplete] = useState(false);
+
+  // Add debug states
+  const [debugInfo, setDebugInfo] = useState<string>("Ready");
+  const [keyPressCount, setKeyPressCount] = useState(0);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -646,32 +649,47 @@ export default function RealtimeMindfulness() {
     revealAssistantText();
   }
 
-  // --------- Enhanced recording with beeps and toggle mode ---------
+  // --------- DEBUG: Enhanced recording with detailed logging ---------
   const startRecording = useCallback(async () => {
-    console.log(
-      "startRecording called - connected:",
+    console.log("🎙️ startRecording called with states:", {
       connected,
-      "assistantSpeaking:",
+      recording,
       assistantSpeaking,
-      "recording:",
-      recording
-    );
+      audioPlaying: audioPlayingRef.current
+    });
 
-    // Prevent recording if assistant is speaking or already recording
-    if (!connected || recording || assistantSpeaking || audioPlayingRef.current) {
-      console.log("Recording blocked:", {
-        connected,
-        recording,
-        assistantSpeaking,
-        audioPlaying: audioPlayingRef.current,
-      });
+    setDebugInfo("Attempting to start recording...");
+
+    // Prevent recording if conditions aren't met
+    if (!connected) {
+      setDebugInfo("❌ Cannot record: Not connected");
+      console.log("❌ Recording blocked: Not connected");
+      return;
+    }
+    
+    if (recording) {
+      setDebugInfo("❌ Cannot record: Already recording");
+      console.log("❌ Recording blocked: Already recording");
+      return;
+    }
+    
+    if (assistantSpeaking) {
+      setDebugInfo("❌ Cannot record: Assistant speaking");
+      console.log("❌ Recording blocked: Assistant speaking");
+      return;
+    }
+    
+    if (audioPlayingRef.current) {
+      setDebugInfo("❌ Cannot record: Audio playing");
+      console.log("❌ Recording blocked: Audio playing");
       return;
     }
 
     try {
-      // Play start beep
+      setDebugInfo("🔊 Playing start beep...");
       playStartBeep();
 
+      setDebugInfo("🎤 Requesting microphone access...");
       const mic = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
@@ -681,6 +699,7 @@ export default function RealtimeMindfulness() {
         },
       });
 
+      setDebugInfo("🎤 Microphone access granted, setting up recorder...");
       chunksRef.current = [];
       const mimeType = pickSupportedAudioMime();
       const mr = new MediaRecorder(mic, mimeType ? { mimeType } : undefined);
@@ -689,23 +708,28 @@ export default function RealtimeMindfulness() {
       mr.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) {
           chunksRef.current.push(e.data);
+          setDebugInfo(`📊 Recording chunk: ${e.data.size} bytes`);
         }
       };
 
       mr.onstop = async () => {
-        // Play stop beep
+        setDebugInfo("🔊 Playing stop beep...");
         playStopBeep();
 
         try {
+          setDebugInfo("📤 Processing recording...");
           const blob = new Blob(chunksRef.current, { type: mr.mimeType || "audio/webm" });
           const fd = new FormData();
           fd.append("audio", blob, "recording");
+          
+          setDebugInfo("🌐 Sending to transcription API...");
           const res = await fetch("/api/transcribe", { method: "POST", body: fd });
           if (!res.ok) throw new Error(`Transcription failed: ${await res.text()}`);
 
           const { text } = await res.json();
           const userText = (text || "").trim();
 
+          setDebugInfo(`✅ Transcribed: "${userText}"`);
           appendYou(userText || "[No speech detected]");
 
           if (userText) {
@@ -714,6 +738,7 @@ export default function RealtimeMindfulness() {
             ensureCoachLine();
             startTurnWatchdog();
 
+            setDebugInfo("📡 Sending to AI...");
             sendRealtime({
               type: "conversation.item.create",
               item: {
@@ -727,9 +752,12 @@ export default function RealtimeMindfulness() {
               type: "response.create",
               response: { modalities: ["audio", "text"] },
             });
+
+            setDebugInfo("✅ Message sent to AI");
           }
         } catch (err: any) {
           console.error("Recording processing error:", err);
+          setDebugInfo(`❌ Processing error: ${err.message}`);
           appendYou("[Recording processing failed]");
         } finally {
           try {
@@ -744,18 +772,30 @@ export default function RealtimeMindfulness() {
         }
       };
 
+      setDebugInfo("🎙️ Starting recording...");
       mr.start();
       setRecording(true);
+      setDebugInfo("✅ Recording started successfully!");
+
     } catch (err: any) {
       console.error("Failed to start recording:", err);
-      alert("Microphone access denied");
+      setDebugInfo(`❌ Recording failed: ${err.message}`);
+      alert(`Microphone error: ${err.message}`);
     }
   }, [connected, recording, assistantSpeaking]);
 
   const stopRecording = useCallback(() => {
-    if (!mediaRecorderRef.current || mediaRecorderRef.current.state === "inactive") return;
+    console.log("🛑 stopRecording called");
+    setDebugInfo("🛑 Stopping recording...");
+    
+    if (!mediaRecorderRef.current || mediaRecorderRef.current.state === "inactive") {
+      setDebugInfo("⚠️ No active recording to stop");
+      return;
+    }
+    
     mediaRecorderRef.current.stop();
     setRecording(false);
+    setDebugInfo("✅ Recording stopped");
   }, []);
 
   function clearLogs() {
@@ -777,40 +817,86 @@ export default function RealtimeMindfulness() {
     downloadSessionData();
   }
 
-  // ============ Keyboard listeners with toggle mode ============
+  // ============ DEBUG: Enhanced keyboard listeners ============
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      console.log("⌨️ KeyDown:", {
+        code: e.code,
+        key: e.key,
+        repeat: e.repeat,
+        target: e.target?.constructor?.name,
+        activeElement: document.activeElement?.tagName
+      });
+
+      // Update key press counter for debugging
+      setKeyPressCount(prev => prev + 1);
+
       // Prevent handling if user is typing in an input field
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        console.log("⌨️ Ignoring keypress - user typing in input field");
+        setDebugInfo("⌨️ Keypress ignored - typing in input");
         return;
       }
 
       if (e.code === "Space" || e.key === " ") {
         e.preventDefault();
         e.stopPropagation();
+        
+        console.log("🚀 SPACEBAR DETECTED!");
+        setDebugInfo("🚀 Spacebar pressed!");
 
         // Only handle keydown once per press (ignore repeating keydown events)
-        if (e.repeat) return;
+        if (e.repeat) {
+          console.log("⌨️ Ignoring repeat keydown event");
+          setDebugInfo("⌨️ Ignoring key repeat");
+          return;
+        }
 
-        if (!connected || assistantSpeaking || audioPlayingRef.current) {
-          console.log("Cannot record: not connected or assistant speaking");
+        const currentState = {
+          connected,
+          assistantSpeaking,
+          audioPlaying: audioPlayingRef.current,
+          recording
+        };
+
+        console.log("🔍 Current state check:", currentState);
+
+        if (!connected) {
+          console.log("❌ Cannot record: not connected");
+          setDebugInfo("❌ Cannot record: not connected");
+          return;
+        }
+
+        if (assistantSpeaking) {
+          console.log("❌ Cannot record: assistant speaking");
+          setDebugInfo("❌ Cannot record: assistant speaking");
+          return;
+        }
+
+        if (audioPlayingRef.current) {
+          console.log("❌ Cannot record: audio playing");
+          setDebugInfo("❌ Cannot record: audio playing");
           return;
         }
 
         // Toggle recording state
         if (!recording) {
           // Start recording
-          console.log("Space pressed - starting recording");
+          console.log("✅ Starting recording...");
+          setDebugInfo("✅ Starting recording...");
           startRecording();
         } else {
           // Stop recording
-          console.log("Space pressed - stopping recording");
+          console.log("✅ Stopping recording...");
+          setDebugInfo("✅ Stopping recording...");
           stopRecording();
         }
       }
     }
 
     function handleKeyUp(e: KeyboardEvent) {
+      console.log("⌨️ KeyUp:", { code: e.code, key: e.key });
+
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
@@ -818,28 +904,42 @@ export default function RealtimeMindfulness() {
       if (e.code === "Space" || e.key === " ") {
         e.preventDefault();
         e.stopPropagation();
-        // No action needed on keyup in toggle mode
+        console.log("🚀 Spacebar released (no action in toggle mode)");
       }
     }
 
     // Handle window blur to stop recording if active
     function handleBlur() {
+      console.log("🔄 Window blur event");
       if (recording) {
-        console.log("Window blur - stopping recording");
+        console.log("🛑 Window blur - stopping recording");
+        setDebugInfo("🛑 Window blur - stopping recording");
         stopRecording();
       }
     }
 
+    console.log("🎯 Adding keyboard event listeners...");
     document.addEventListener("keydown", handleKeyDown, true);
     document.addEventListener("keyup", handleKeyUp, true);
     window.addEventListener("blur", handleBlur);
 
     return () => {
+      console.log("🧹 Removing keyboard event listeners...");
       document.removeEventListener("keydown", handleKeyDown, true);
       document.removeEventListener("keyup", handleKeyUp, true);
       window.removeEventListener("blur", handleBlur);
     };
   }, [recording, connected, assistantSpeaking, startRecording, stopRecording]);
+
+  // Manual test buttons for debugging
+  const handleManualRecord = () => {
+    console.log("🔘 Manual record button clicked");
+    if (!recording) {
+      startRecording();
+    } else {
+      stopRecording();
+    }
+  };
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col p-6">
@@ -848,6 +948,24 @@ export default function RealtimeMindfulness() {
           AI Mindfulness Coach
         </h1>
         <p className="text-neutral-400 text-lg">Mindfulness anywhere, anytime. Powered by ChatGPT.</p>
+      </div>
+
+      {/* Debug Panel */}
+      <div className="mb-4 p-3 bg-yellow-900/20 border border-yellow-600/30 rounded-lg">
+        <div className="text-yellow-300 text-sm">
+          <strong>🐛 Debug Info:</strong> {debugInfo}
+        </div>
+        <div className="text-yellow-400 text-xs mt-1">
+          Key presses: {keyPressCount} | Connected: {connected ? "✅" : "❌"} | Recording: {recording ? "🎙️" : "❌"} | Assistant: {assistantSpeaking ? "🗣️" : "❌"}
+        </div>
+        {connected && (
+          <button
+            onClick={handleManualRecord}
+            className="mt-2 px-3 py-1 bg-yellow-600 hover:bg-yellow-700 text-black rounded text-sm"
+          >
+            {recording ? "🛑 Manual Stop" : "🎙️ Manual Start"} (Bypass Spacebar)
+          </button>
+        )}
       </div>
 
       <div className="flex-1 flex flex-col items-center justify-center">
