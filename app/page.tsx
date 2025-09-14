@@ -702,7 +702,7 @@ export default function RealtimeMindfulness() {
           </div>
         )}
 
-        <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 backdrop-blur-sm shadow-2xl w-full max-w-4xl">
+        <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 backdrop-blur-sm shadow-2xl w-full max-w-4xl hidden">
           <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
             {logs.length === 0 && (
               <div className="text-center py-8">
