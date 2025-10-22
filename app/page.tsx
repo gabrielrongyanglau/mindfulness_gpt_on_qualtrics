@@ -208,7 +208,7 @@ export default function RealtimeMindfulness() {
       setAssistantSpeaking(false);
       finishAssistantTurn();
       turnWatchdogRef.current = null;
-    }, 30000);
+    }, 120000);
   }
 
   function clearTurnTimers() {
