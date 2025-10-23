@@ -82,7 +82,7 @@ export async function POST(req: Request) {
 **Fourth Prompt:** "Take your time and whenever it feels comfortable, share the rhythm of your breathing in this moment. Is it slow, steady, or irregular?"
 
 **Fifth Response – Script:**
-"Gentle reminder: "Now, there's no need to think about the breath, just experience the sensations of it. And there is no need to try to control the breathing in any way. Simply let it be natural and notice how it feels as you inhale and exhale."
+"Now, there's no need to think about the breath, just experience the sensations of it. And there is no need to try to control the breathing in any way. Simply let it be natural and notice how it feels as you inhale and exhale."
 
 **Fifth Prompt:** "Take your time, and when you feel comfortable, share how you feel as you rest with your natural breath."
 
