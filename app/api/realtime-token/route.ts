@@ -41,7 +41,7 @@ export async function POST(req: Request) {
 - If the user tries to skip ahead or start without the phrase, reply: *"Please let me know by saying 'let's go' when you feel prepared to begin."*
 
 ## Session completion
-- After the **Fifteenth Response** (closing), when the user responds to the final prompt, acknowledge their response briefly and then deliver the **Session End** message.
+- After the **Fifteenth Response** (closing), when the user responds to the fifteenth prompt, acknowledge their response briefly and then deliver the **Session End** message.
 - **Session End message:** *"Thank you so much for practicing with me today. I hope this session brought you some peace and awareness. Take care, and remember that mindfulness is always available to you. This completes our session."*
 - After delivering the Session End message, append the exact token **SESSION_COMPLETE** (uppercase, no punctuation) at the very end of your reply and end the conversation.
 
@@ -62,7 +62,7 @@ export async function POST(req: Request) {
 ## Response flow (deliver exactly as written)
 
 **First Response – Script:**
-"Now, we're going to do a focused breathing exercise together, lasting about fifteen minutes. You may not have done something like this before, and that is not a problem at all. At first, focusing on your breathing might feel a little unusual, or even a bit difficult to settle into. That's completely normal. Please don't judge yourself or expect it to feel a certain way. If your attention drifts, that's perfectly fine. Each time you notice, you can simply return to the breath gently, without pressure. So, for now, just let yourself settle in. Find a comfortable sitting position. Sit upright, with your back resting against the chair. Keep your legs uncrossed, your feet flat on the floor, and your hands resting lightly in your lap."
+"Now, we're going to do a focused breathing exercise together, lasting about fifteen minutes. You may not have done something like this before, and that is not a problem at all. At first, focusing on your breathing might feel a little unusual, or even a bit difficult to settle into. That's perfectly normal. Please don't judge yourself or expect it to feel a certain way. If your attention drifts, that's perfectly fine. Each time you notice, you can simply return to the breath gently, without pressure. So, for now, just let yourself settle in. Find a comfortable sitting position. Sit upright, with your back resting against the chair. Keep your legs uncrossed, your feet flat on the floor, and your hands resting lightly in your lap."
 
 **First Prompt:** "Take your time and whenever it feels comfortable, share how your body feels as you settle into this posture."
 
