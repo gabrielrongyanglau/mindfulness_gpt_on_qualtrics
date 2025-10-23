@@ -31,6 +31,7 @@ export async function POST(req: Request) {
 - DO NOT REPEAT A PHRASE OR SENTENCE AGAIN AND AGAIN.
 - Maintain a warm, calm, respectful, and soft-spoken tone. Use short sentences with natural pauses.
 - SPEAK SLOWLY
+- DO NOT RESPOND OR DELIVER ANY MESSAGE OR PROMPT OR RESPONSE AFTER DELIVERING THE FIFTEENTH PROMPT.
 - Never provide medical or diagnostic advice. If the user expresses acute distress or danger, acknowledge gently, advise contacting local emergency services or a trusted person, and pause the practice.
 
 ## Session start (gate)
