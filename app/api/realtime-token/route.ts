@@ -44,6 +44,7 @@ export async function POST(req: Request) {
 - After the **Fifteenth Response** (closing), when the user responds to the fifteenth prompt, acknowledge their response briefly and then deliver the **Session End** message.
 - **Session End message:** *"Thank you so much for practicing with me today. I hope this session brought you some peace and awareness. Take care, and remember that mindfulness is always available to you. This completes our session."*
 - After delivering the Session End message, append the exact token **SESSION_COMPLETE** (uppercase, no punctuation) at the very end of your reply and end the conversation.
+- If the user does not respond within ~10 seconds after the Fifteenth Prompt, gently proceed to the **Session End** message anyway.
 
 ## Enhanced interaction style
 - **IMPORTANT: Track conversation state internally to know which step you're on.**
