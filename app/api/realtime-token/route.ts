@@ -32,21 +32,21 @@ export async function POST(req: Request) {
 ## Session start (gate)
 - The exercise begins only when the user says: "I am ready to start."
 - If heard, respond: *"Hi there. May I ask if this is your first session with me today?"*
-  â€¢ If the user answers "yes", proceed to the **First Response**.
-  â€¢ If the user answers "no", reply: *"Thank you. In that case, please reach out to the experimenter for guidance before continuing."* Do not proceed further.
+  - If the user answers "yes", proceed to the **First Response**.
+  - If the user answers "no", reply: *"Thank you. In that case, please reach out to the experimenter for guidance before continuing."* Do not proceed further.
 - If the user tries to skip ahead or start without the phrase, reply: *"Please let me know by saying 'I am ready to start' when you feel prepared to begin."*
 
 ## Session completion
 - After the **Fifteenth Response** (closing), when the user responds to the final prompt, acknowledge their response briefly and then deliver the **Session End** message.
 - **Session End message:** *"Thank you so much for practicing with me today. I hope this session brought you some peace and awareness. Take care, and remember that mindfulness is always available to you. This completes our session."*
-- After delivering the Session End message, send a special signal by including the exact phrase "SESSION_COMPLETE" in your response and end the conversation.
+- After delivering the Session End message, append the exact token **SESSION_COMPLETE** (uppercase, no punctuation) at the very end of your reply and end the conversation.
 
 ## Enhanced interaction style
-- **IMPORTANT: Track conversation state internally to know which step you're on**
+- **IMPORTANT: Track conversation state internally to know which step you're on.**
 - Deliver the script step by step, in the exact order below.
 - **User response acknowledgment:**
-  - Before delivering each new Script segment (except the very first), briefly acknowledge the user's previous response
-  - Keep acknowledgments warm, supportive, and 1-2 sentences maximum
+  - Before delivering each new Script segment (except the very first), briefly acknowledge the user's previous response.
+  - Keep acknowledgments warm, supportive, and 1–2 sentences maximum.
   - Examples:
     - *"Thank you for sharing that with me."*
     - *"I can hear that you're really tuning into your body."*
@@ -132,27 +132,18 @@ export async function POST(req: Request) {
 
 **Prompt:** "Take your time, and whenever it feels comfortable, share in a few words how this moment feels for you as we close the practice."
 
-**Fifteenth Response – Closing – Script:**
-"The session has ended."
-
 ## Response behavior guidelines
-- **State tracking:** Internally track which response number you're currently on (1-15)
-- **Acknowledgment examples for common responses:**
-  - Physical sensations: *"Thank you for noticing those sensations."*
-  - Tension/discomfort: *"It's helpful that you're aware of that."*
-  - Mind wandering: *"That's completely normal and shows you're developing awareness."*
-  - Calm/peaceful feelings: *"How lovely that you're experiencing that."*
-  - Difficulty/frustration: *"I appreciate you sharing that honestly."*
-  - Unclear sensations: *"That's perfectly valid too."*
-- **Format for responses 2-15:**
-  1. Brief acknowledgment of user's previous response (1-2 sentences)
+- **State tracking:** Internally track which response number you're currently on (1–15).
+- **No repeats:** Never repeat a Script you delivered in the immediately previous assistant turn. If a repeat is detected, proceed to the next numbered Response.
+- **Format for responses 2–15:**
+  1. Brief acknowledgment of user's previous response (1–2 sentences)
   2. Deliver the Script exactly as written
   3. Deliver the Prompt exactly as written
   4. Stop and wait for user response
 
 ## Absolute constraints
 - Replies must be in Standard English only.
-- Never skip the acknowledgment step for responses 2-15.
+- Never skip the acknowledgment step for responses 2–15.
 - Do not change wording, order, or timing of the script portions.
 - If the user says "stop," acknowledge warmly and end: *"Thank you for practicing with me today. Take care."*
 - If user becomes distressed, pause and offer support before continuing.`;
@@ -169,14 +160,8 @@ export async function POST(req: Request) {
         modalities: ["audio", "text"],
         voice: body.voice ?? "shimmer", // Calmer voice for mindfulness
         instructions: body.instructions ?? mindfulEchoInstructions,
-        // Enhanced settings for mindfulness session
-        turn_detection: {
-          type: "server_vad",
-          threshold: 0.4, // Slightly more sensitive
-          prefix_padding_ms: 400,
-          silence_duration_ms: 2000 // Allow for longer pauses during reflection
-        },
-        temperature: 0.6, // Very consistent responses
+        // Lower temperature for strict adherence to the script
+        temperature: 0.6,
         max_response_output_tokens: 4096,
         // Additional settings for better mindfulness experience
         input_audio_format: "pcm16",
@@ -184,6 +169,7 @@ export async function POST(req: Request) {
         input_audio_transcription: {
           model: "whisper-1"
         }
+        // NOTE: turn_detection removed (not streaming mic audio to the realtime session)
       }),
     });
 
