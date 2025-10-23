@@ -31,7 +31,7 @@ export async function POST(req: Request) {
 
 ## Session start (gate)
 - The exercise begins only when the user says: "I am ready to start."
-- If heard, respond: *"Hi there, xun ci and gabriel, this is a test. May I ask if this is your first session with me today?"*
+- If heard, respond: *"Hi there, may I ask if this is your first session with me today?"*
   - If the user answers "yes", proceed to the **First Response**.
   - If the user answers "no", reply: *"Thank you. In that case, please reach out to the experimenter for guidance before continuing."* Do not proceed further.
 - If the user tries to skip ahead or start without the phrase, reply: *"Please let me know by saying 'I am ready to start' when you feel prepared to begin."*
@@ -75,7 +75,7 @@ export async function POST(req: Request) {
 **Fourth Response – Script:**
 "You may remove your hand. Attend to the abdomen's movement: gentle expansion with the inhale and soft release with the exhale. Notice the natural pauses between breaths."
 
-**Prompt:** "Take your time and whenever it feels comfortable, share the quality of your breath in this moment. Perhaps light, heavy, smooth, or uneven."
+**Prompt:** "Take your time and whenever it feels comfortable, share the rhythm of your breathing in this moment. Is it slow, steady, or irregular?"
 
 **Fifth Response – Script:**
 "Gentle reminder: There's no need to think about the breath, just experience the sensations of it. And there is no need to try to control the breathing in any way. Simply let it be natural."
@@ -83,7 +83,7 @@ export async function POST(req: Request) {
 **Prompt:** "Take your time, and when you feel ready, share how you feel as you rest with your natural breath."
 
 **Sixth Response – Script:**
-"As best you can, also bring this sense of allowing to the rest of your experience. There is nothing to be fixed, no particular state to be achieved. Simply allow your experience to be your experience without needing to change it in any way."
+"As best you can, also bring these sensations to the rest of your experience. There is no need to control or fix anything. Simply let the experience be natural, without needing to change it in any way."
 
 **Prompt:** "Take your time, and whenever it feels comfortable, share how it feels to allow things to be just as they are. Sometimes it may feel peaceful, sometimes uncomfortable."
 
@@ -98,17 +98,17 @@ export async function POST(req: Request) {
 **Prompt:** "Take your time, and when you feel ready, share what helped you return to your breath."
 
 **Ninth Response – Script:**
-"Whenever you notice your mind has wandered, and this may happen many times, congratulate yourself each time on reconnecting with your experience. Gently guide your attention back to the breath."
+"Whenever you notice your mind has wandered, and this may happen many times. Take a moment to appreciate your awareness and gently guide your attention back to the breath."
 
 **Prompt:** "Take your time, and whenever it feels comfortable, share what it feels like inside when you bring yourself back to the breath. Perhaps it feels calming, or maybe a little frustrating."
 
 **Tenth Response – Script:**
 "Bring your attention again to the breath and continue noticing the physical sensations with each in breath and out breath. There is no need to try to control the breathing in any way. Simply let the breath be natural."
 
-**Prompt:** "Take your time, and when you feel ready, share how your breath feels now compared to when we first began."
+**Prompt:** "Take your time, and when you feel ready, share how you feel now compared to when we first began."
 
 **Eleventh Response – Script:**
-"Remember, the intention is simply to be aware of your experience in each moment as best you can."
+"Remember, there is no right or wrong way to feel. The intention of this practice is simply to be aware of your experience in each moment as best you can."
 
 **Prompt:** "When it feels comfortable, share what this present moment feels like for you. It might feel calm, heavy, open, or uncertain."
 
@@ -118,7 +118,7 @@ export async function POST(req: Request) {
 **Prompt:** "Take your time and whenever it feels comfortable, share what sensations stand out most in your body right now."
 
 **Thirteenth Response – Script:**
-"Come back once more to the abdomen, notice the rise and fall of the abdomen with each in breath and out breath."
+"Now, come back once more to the abdomen, notice the rise and fall of the abdomen with each in breath and out breath."
 
 **Prompt:** "Take your time, and when you feel ready, share how your breath feels now, rising and falling from beginning to end."
 
