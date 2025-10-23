@@ -379,10 +379,15 @@ export default function RealtimeMindfulness() {
         return;
       }
 
-      if (eventType === "response.completed" || 
-          eventType === "response.done" ||
-          eventType === "response.cancelled" ||
-          eventType === eventType.endsWith(".done")) {
+      // treat any terminal-ish event as end-of-turn
+      if (
+        eventType === "response.completed" ||
+        eventType === "response.done" ||
+        eventType === "response.canceled" ||   // American spelling
+        eventType === "response.cancelled" ||  // British spelling (just in case)
+        eventType === "response.error" ||
+        eventType.endsWith(".done")
+      ) {
         const finalText = extractAssistantFinal(msg);
         if (finalText) {
           queueAssistantDelta(finalText);
