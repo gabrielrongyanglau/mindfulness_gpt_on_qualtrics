@@ -46,7 +46,7 @@ export default function RealtimeMindfulness() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Only handle spacebar if connected and not already recording
-      if (e.code === 'Space' && connected && !recording && !assistantSpeaking) {
+      if (e.code === 'Space' && connected && !recording) {
         e.preventDefault(); // Prevent page scroll
         setSpacePressed(true);
         startRecording();
@@ -208,7 +208,7 @@ export default function RealtimeMindfulness() {
       setAssistantSpeaking(false);
       finishAssistantTurn();
       turnWatchdogRef.current = null;
-    }, 300000);
+    }, 150000);
   }
 
   function clearTurnTimers() {
@@ -379,10 +379,10 @@ export default function RealtimeMindfulness() {
         return;
       }
 
-      if (eventType === "response.done" || 
-          eventType === "response.completed" ||
-          eventType === "response.output_text.done" ||
-          eventType === "response.output_item.done") {
+      if (eventType === "response.completed" || 
+          eventType === "response.done" ||
+          eventType === "response.cancelled" ||
+          eventType === eventType.endsWith(".done")) {
         const finalText = extractAssistantFinal(msg);
         if (finalText) {
           queueAssistantDelta(finalText);
