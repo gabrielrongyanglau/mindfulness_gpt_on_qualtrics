@@ -162,7 +162,7 @@ export async function POST(req: Request) {
         instructions: body.instructions ?? mindfulEchoInstructions,
         // Lower temperature for strict adherence to the script
         temperature: 0.6,
-        max_response_output_tokens: 200,
+        max_response_output_tokens: 1000,
         // Additional settings for better mindfulness experience
         input_audio_format: "pcm16",
         output_audio_format: "pcm16",
