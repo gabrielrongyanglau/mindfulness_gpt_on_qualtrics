@@ -36,6 +36,11 @@ export default function RealtimeMindfulness() {
   const sessionStartTimeRef = useRef<Date | null>(null);
   const waitingForFinalResponseRef = useRef(false);
 
+  // ===== NEW: central guard for recording availability =====
+  function canUserRecord() {
+    return connected && !recording && !assistantSpeaking;
+  }
+
   // Autoscroll
   const logEndRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -45,31 +50,31 @@ export default function RealtimeMindfulness() {
   // --------- Spacebar handling ---------
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Only handle spacebar if connected and not already recording
-      if (e.code === 'Space' && connected && !recording && !assistantSpeaking) {
-        e.preventDefault(); // Prevent page scroll
-        setSpacePressed(true);
-        startRecording();
+      if (e.code === "Space") {
+        e.preventDefault(); // always prevent page scroll on space
+        if (canUserRecord()) {
+          setSpacePressed(true);
+          startRecording();
+        } else {
+          // optional: toast or hint
+          console.log("Recording blocked: coach is speaking or already recording.");
+        }
       }
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      // Only handle spacebar if currently recording
-      if (e.code === 'Space' && recording) {
-        e.preventDefault(); // Prevent page scroll
+      if (e.code === "Space" && recording) {
+        e.preventDefault();
         setSpacePressed(false);
         stopRecording();
       }
     };
 
-    // Add event listeners
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
-
-    // Cleanup
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
     };
   }, [connected, recording, assistantSpeaking]);
 
@@ -81,34 +86,34 @@ export default function RealtimeMindfulness() {
       sessionInfo: {
         startTime: sessionStartTimeRef.current?.toISOString(),
         endTime: new Date().toISOString(),
-        duration: sessionStartTimeRef.current 
+        duration: sessionStartTimeRef.current
           ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
           : null,
-        totalMessages: logs.length
+        totalMessages: logs.length,
       },
-      conversation: logs.map(log => ({
+      conversation: logs.map((log) => ({
         speaker: log.who === "you" ? "participant" : "coach",
         message: log.text,
         timestamp: log.timestamp.toISOString(),
-        timeFromStart: sessionStartTimeRef.current 
+        timeFromStart: sessionStartTimeRef.current
           ? Math.round((log.timestamp.getTime() - sessionStartTimeRef.current.getTime()) / 1000)
-          : null
+          : null,
       })),
       metadata: {
         exportedAt: new Date().toISOString(),
         sessionType: "mindfulness_coaching",
-        version: "1.0"
-      }
+        version: "1.0",
+      },
     };
 
     const jsonString = JSON.stringify(sessionData, null, 2);
     const blob = new Blob([jsonString], { type: "application/json" });
     const url = URL.createObjectURL(blob);
 
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const filename = `mindfulness-session-${timestamp}.json`;
 
-    const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = url;
     a.download = filename;
     document.body.appendChild(a);
@@ -120,24 +125,20 @@ export default function RealtimeMindfulness() {
   }
 
   function checkForSessionCompletion(finalText: string) {
-    // Check if coach sent the final closing message
     if (finalText.includes("slowly open your eyes")) {
       waitingForFinalResponseRef.current = true;
       console.log("Detected final prompt - waiting for user response");
     }
 
-    // Check for session completion signal after final response
     if (finalText.includes("session has ended") || finalText.includes("SESSION_COMPLETE")) {
       setSessionComplete(true);
       waitingForFinalResponseRef.current = false;
-      // Trigger download after ensuring all messages including final user response are logged
       downloadSessionData();
       console.log("Session completed - downloading data");
     }
   }
 
   function handleUserResponse(userText: string) {
-    // If we're waiting for final response and user responds
     if (waitingForFinalResponseRef.current && userText.trim()) {
       console.log("User provided final response - session will complete after coach acknowledgment");
       downloadSessionData();
@@ -199,7 +200,7 @@ export default function RealtimeMindfulness() {
     speakDebounceRef.current = setTimeout(() => {
       setAssistantSpeaking(false);
       speakDebounceRef.current = null;
-    }, 2000);
+    }, 5000); // keep speaking lock slightly longer
   }
 
   function startTurnWatchdog() {
@@ -224,9 +225,7 @@ export default function RealtimeMindfulness() {
 
   // --------- Enhanced parsers for realtime events ---------
   function extractAssistantDelta(msg: any): string | null {
-    if (typeof msg?.delta === "string" && msg.delta.trim()) {
-      return msg.delta;
-    }
+    if (typeof msg?.delta === "string" && msg.delta.trim()) return msg.delta;
 
     if (msg?.delta && typeof msg.delta.text === "string" && msg.delta.text.trim()) {
       return msg.delta.text;
@@ -238,9 +237,7 @@ export default function RealtimeMindfulness() {
       }
     }
 
-    if (typeof msg?.text === "string" && msg.text.trim()) {
-      return msg.text;
-    }
+    if (typeof msg?.text === "string" && msg.text.trim()) return msg.text;
 
     if (msg?.content && Array.isArray(msg.content)) {
       for (const c of msg.content) {
@@ -260,22 +257,19 @@ export default function RealtimeMindfulness() {
       }
     }
 
-    const paths = [
-      msg?.response?.output_text,
-      msg?.response?.output,
-      msg?.output,
-      msg?.content
-    ];
+    const paths = [msg?.response?.output_text, msg?.response?.output, msg?.output, msg?.content];
 
     for (const path of paths) {
       if (Array.isArray(path)) {
-        const parts = path.map((block: any) => {
-          if (typeof block?.transcript === "string") return block.transcript;
-          if (typeof block?.content === "string") return block.content;
-          if (typeof block?.text === "string") return block.text;
-          if (typeof block === "string") return block;
-          return "";
-        }).filter(Boolean);
+        const parts = path
+          .map((block: any) => {
+            if (typeof block?.transcript === "string") return block.transcript;
+            if (typeof block?.content === "string") return block.content;
+            if (typeof block?.text === "string") return block.text;
+            if (typeof block === "string") return block;
+            return "";
+          })
+          .filter(Boolean);
 
         const joined = parts.join("").trim();
         if (joined) return joined;
@@ -302,8 +296,8 @@ export default function RealtimeMindfulness() {
 
   function bindDataChannel(dc: RTCDataChannel) {
     if (dcRef.current && dcRef.current !== dc) {
-      try { 
-        dcRef.current.close(); 
+      try {
+        dcRef.current.close();
       } catch (e) {
         console.error("Error closing data channel:", e);
       }
@@ -343,22 +337,28 @@ export default function RealtimeMindfulness() {
       }
 
       let msg: any;
-      try { 
-        msg = JSON.parse(raw); 
+      try {
+        msg = JSON.parse(raw);
       } catch (e) {
+        // If raw text streamed without JSON envelopes, treat as delta
         queueAssistantDelta(raw);
+        markAssistantSpeaking();     // keep lock while streaming
+        startTurnWatchdog();
         return;
       }
 
       const eventType = String(msg.type || "unknown");
 
-      if (eventType === "response.output_text.delta" || 
-          eventType === "response.text.delta" ||
-          eventType === "response.delta") {
+      if (
+        eventType === "response.output_text.delta" ||
+        eventType === "response.text.delta" ||
+        eventType === "response.delta"
+      ) {
         const delta = extractAssistantDelta(msg);
         if (delta) {
           queueAssistantDelta(delta);
-          markAssistantSpeaking();
+          markAssistantSpeaking();   // lock spacebar during text stream
+          startTurnWatchdog();
         }
         return;
       }
@@ -368,27 +368,33 @@ export default function RealtimeMindfulness() {
         if (delta) {
           queueAssistantDelta(delta);
           markAssistantSpeaking();
+          startTurnWatchdog();
         }
         return;
       }
 
-      if (eventType.includes("audio.delta") || 
-          eventType.includes("speech.delta") ||
-          eventType === "response.output_audio.delta") {
-        markAssistantSpeaking();
+      if (
+        eventType.includes("audio.delta") ||
+        eventType.includes("speech.delta") ||
+        eventType === "response.output_audio.delta"
+      ) {
+        markAssistantSpeaking();     // lock during audio stream
+        startTurnWatchdog();
         return;
       }
 
-      if (eventType === "response.done" || 
-          eventType === "response.completed" ||
-          eventType === "response.output_text.done" ||
-          eventType === "response.output_item.done") {
+      if (
+        eventType === "response.done" ||
+        eventType === "response.completed" ||
+        eventType === "response.output_text.done" ||
+        eventType === "response.output_item.done"
+      ) {
         const finalText = extractAssistantFinal(msg);
         if (finalText) {
           queueAssistantDelta(finalText);
           checkForSessionCompletion(finalText);
         }
-        setAssistantSpeaking(false);
+        setAssistantSpeaking(false); // unlock when turn truly ends
         clearTurnTimers();
         finishAssistantTurn();
         return;
@@ -419,7 +425,7 @@ export default function RealtimeMindfulness() {
       if (!token) throw new Error("Missing ephemeral token");
 
       const pc = new RTCPeerConnection({
-        iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
       });
       pcRef.current = pc;
 
@@ -485,7 +491,6 @@ export default function RealtimeMindfulness() {
 
       queueAssistantDelta("Hi! I'm your mindfulness coach. Hold the spacebar to speak, then release to send your message.");
       finishAssistantTurn();
-
     } catch (e: any) {
       console.error("Connection error:", e);
       alert(e?.message || "Failed to connect");
@@ -508,8 +513,8 @@ export default function RealtimeMindfulness() {
     dcOpenRef.current = false;
 
     if (dcRef.current) {
-      try { 
-        dcRef.current.close(); 
+      try {
+        dcRef.current.close();
       } catch (e) {
         console.error("Error closing data channel:", e);
       }
@@ -526,13 +531,19 @@ export default function RealtimeMindfulness() {
 
   // --------- Recording ---------
   async function startRecording() {
+    // ===== NEW: hard guard to never start while coach is speaking =====
+    if (assistantSpeaking) {
+      console.log("startRecording blocked: coach is speaking.");
+      return;
+    }
+
     try {
       const mic = await navigator.mediaDevices.getUserMedia({
-        audio: { 
-          channelCount: 1, 
-          echoCancellation: true, 
-          noiseSuppression: true, 
-          autoGainControl: true 
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
         },
       });
 
@@ -562,6 +573,12 @@ export default function RealtimeMindfulness() {
           const { text } = await res.json();
           const userText = (text || "").trim();
 
+          // ===== NEW: if coach started speaking during transcription, drop this turn =====
+          if (assistantSpeaking) {
+            appendYou("[Blocked while coach speaking]");
+            return;
+          }
+
           appendYou(userText || "[No speech detected]");
 
           if (userText) {
@@ -589,7 +606,7 @@ export default function RealtimeMindfulness() {
           console.error("Recording processing error:", err);
           appendYou("[Recording processing failed]");
         } finally {
-          try { 
+          try {
             const stream = mediaRecorderRef.current?.stream;
             if (stream) {
               stream.getTracks().forEach((track) => track.stop());
@@ -618,7 +635,7 @@ export default function RealtimeMindfulness() {
   }
 
   function toggleRecording() {
-    if (!connected || assistantSpeaking) return;
+    if (!connected || assistantSpeaking) return; // guard remains
     recording ? stopRecording() : startRecording();
   }
 
@@ -631,7 +648,7 @@ export default function RealtimeMindfulness() {
   }
 
   function formatTime(date: Date) {
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
   return (
@@ -640,42 +657,39 @@ export default function RealtimeMindfulness() {
         <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
           AI Mindfulness Coach
         </h1>
-        <p className="text-neutral-400 text-lg">
-          Mindfulness anywhere, anytime. Powered by ChatGPT.
-        </p>
+        <p className="text-neutral-400 text-lg">Mindfulness anywhere, anytime. Powered by ChatGPT.</p>
       </div>
 
       <div className="flex-1 flex flex-col items-center justify-center">
         {connected && (
           <div className="flex flex-col gap-3 mb-6 items-center justify-center">
-            <div className={`px-8 py-4 rounded-2xl font-semibold shadow-lg transition-all flex items-center gap-3 ${
-              spacePressed
-                ? "bg-amber-500 text-black animate-pulse scale-105"
-                : assistantSpeaking
-                ? "bg-neutral-700 text-neutral-400 opacity-50"
-                : "bg-blue-600 text-white"
-            }`}>
+            <div
+              className={`px-8 py-4 rounded-2xl font-semibold shadow-lg transition-all flex items-center gap-3 ${
+                spacePressed
+                  ? "bg-amber-500 text-black animate-pulse scale-105"
+                  : assistantSpeaking
+                  ? "bg-neutral-700 text-neutral-400 opacity-50"
+                  : "bg-blue-600 text-white"
+              }`}
+            >
               <div className="flex items-center gap-2">
                 <kbd className="px-3 py-1 bg-black/20 rounded text-sm font-mono">SPACE</kbd>
                 <span>
-                  {spacePressed 
-                    ? "🛑 Recording... (Release to send)" 
-                    : assistantSpeaking 
-                    ? "🎧 Coach Speaking..." 
-                    : "Hold to Speak"
-                  }
+                  {spacePressed
+                    ? "🛑 Recording... (Release to send)"
+                    : assistantSpeaking
+                    ? "🔒 Coach speaking — please wait"
+                    : "Hold to Speak"}
                 </span>
               </div>
             </div>
-            
+
             {/* Alternative button for mobile/touch devices */}
             <button
               onClick={toggleRecording}
               disabled={assistantSpeaking}
               className={`px-4 py-2 rounded-xl text-sm font-medium transition-all md:hidden ${
-                recording
-                  ? "bg-amber-500/80 text-black"
-                  : "bg-blue-600/80 text-white"
+                recording ? "bg-amber-500/80 text-black" : "bg-blue-600/80 text-white"
               }`}
               title="For touch devices"
             >
@@ -707,39 +721,23 @@ export default function RealtimeMindfulness() {
             {logs.length === 0 && (
               <div className="text-center py-8">
                 <p className="text-neutral-500 text-lg">
-                  {connected 
-                    ? "Ready to chat! Hold the spacebar to start speaking."
-                    : "Connect to begin your mindfulness session."
-                  }
+                  {connected ? "Ready to chat! Hold the spacebar to start speaking." : "Connect to begin your mindfulness session."}
                 </p>
               </div>
             )}
 
             {logs.map((log, i) => (
-              <div
-                key={i}
-                className={`flex flex-col space-y-2 ${
-                  log.who === "you" ? "items-end" : "items-start"
-                }`}
-              >
+              <div key={i} className={`flex flex-col space-y-2 ${log.who === "you" ? "items-end" : "items-start"}`}>
                 <div
                   className={`max-w-[80%] px-4 py-3 rounded-2xl ${
-                    log.who === "you"
-                      ? "bg-emerald-600 text-white"
-                      : "bg-neutral-800 text-cyan-200"
+                    log.who === "you" ? "bg-emerald-600 text-white" : "bg-neutral-800 text-cyan-200"
                   }`}
                 >
                   <div className="flex items-center gap-2 mb-1">
-                    <span className="font-semibold text-sm">
-                      {log.who === "you" ? "You" : "🧘 Coach"}
-                    </span>
-                    <span className="text-xs opacity-70">
-                      {formatTime(log.timestamp)}
-                    </span>
+                    <span className="font-semibold text-sm">{log.who === "you" ? "You" : "🧘 Coach"}</span>
+                    <span className="text-xs opacity-70">{formatTime(log.timestamp)}</span>
                   </div>
-                  <p className="leading-relaxed">
-                    {log.text || <span className="italic opacity-70">...</span>}
-                  </p>
+                  <p className="leading-relaxed">{log.text || <span className="italic opacity-70">...</span>}</p>
                 </div>
               </div>
             ))}
@@ -770,10 +768,8 @@ export default function RealtimeMindfulness() {
           </div>
 
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-800 text-sm">
-            <div className={`w-2 h-2 rounded-full ${connected ? 'bg-green-400' : 'bg-red-400'}`} />
-            <span className="text-neutral-400">
-              {connected ? 'Connected' : 'Disconnected'}
-            </span>
+            <div className={`w-2 h-2 rounded-full ${connected ? "bg-green-400" : "bg-red-400"}`} />
+            <span className="text-neutral-400">{connected ? "Connected" : "Disconnected"}</span>
             {sessionStartTimeRef.current && connected && (
               <span className="text-neutral-500 ml-2">
                 | Session: {Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 60000)}m
