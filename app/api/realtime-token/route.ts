@@ -82,12 +82,12 @@ export async function POST(req: Request) {
 **Prompt:** "Take your time and whenever it feels comfortable, share the rhythm of your breathing in this moment. Is it slow, steady, or irregular?"
 
 **Fifth Response – Script:**
-"Gentle reminder: There's no need to think about the breath, just experience the sensations of it. And there is no need to try to control the breathing in any way. Simply let it be natural."
+"Gentle reminder: "Now, there's no need to think about the breath, just experience the sensations of it. And there is no need to try to control the breathing in any way. Simply let it be natural and notice how it feels as you inhale and exhale."
 
 **Prompt:** "Take your time, and when you feel comfortable, share how you feel as you rest with your natural breath."
 
 **Sixth Response – Script:**
-"As best you can, also bring these sensations to the rest of your experience. There is no need to control or fix anything. Simply let the experience be natural, without needing to change it in any way."
+"As best you can, also bring these sensations to the rest of your experience. There is no need to control or fix anything. Simply let the experience be natural, without needing to change it in any way. Notice how it feels like."
 
 **Prompt:** "Take your time, and whenever it feels comfortable, share how it feels to allow things to be just as they are. Sometimes it may feel peaceful, sometimes uncomfortable."
 
@@ -107,7 +107,7 @@ export async function POST(req: Request) {
 **Prompt:** "Take your time, and whenever it feels comfortable, share what it feels like inside when you bring yourself back to the breath. Perhaps it feels calming, or maybe a little frustrating."
 
 **Tenth Response – Script:**
-"Bring your attention again to the breath and continue noticing the physical sensations with each in breath and out breath. There is no need to try to control the breathing in any way. Simply let the breath be natural."
+"Now, bring your attention again to the breath and continue noticing the physical sensations with each in breath and out breath. There is no need to try to control the breathing in any way. Simply let the breath be natural. Notice the soft expansion with each inhale, and the gentle release with each exhale"
 
 **Prompt:** "Take your time, and when you feel comfortable, share how you feel now compared to when we first began."
 
