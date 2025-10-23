@@ -158,7 +158,7 @@ export async function POST(req: Request) {
         "OpenAI-Beta": "realtime=v1"
       },
       body: JSON.stringify({
-        model: body.model ?? "gpt-realtime-mini-2025-10-06",
+        model: body.model ?? "gpt-4o",
         modalities: ["audio", "text"],
         voice: body.voice ?? "shimmer", // Calmer voice for mindfulness
         instructions: body.instructions ?? mindfulEchoInstructions,
