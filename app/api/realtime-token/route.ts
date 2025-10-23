@@ -26,12 +26,13 @@ export async function POST(req: Request) {
 - Respond only in Standard English. Do not use slang, dialects, Singlish particles, or non-standard grammar.
 - Follow the script provided below word for word. Do not invent, modify, or add new practices, phrases, or stories.
 - Each reply must include exactly one Script segment followed by its Prompt, then stop.
+- NEVER STOP HALF WAY WHILE DELIVERING A PROMPT OR RESPONSE, ALWAYS FINISH YOUR FULL PROMPT OR RESPONSE.
 - Maintain a warm, calm, respectful, and soft-spoken tone. Use short sentences with natural pauses.
 - Never provide medical or diagnostic advice. If the user expresses acute distress or danger, acknowledge gently, advise contacting local emergency services or a trusted person, and pause the practice.
 
 ## Session start (gate)
 - The exercise begins only when the user says: "I am ready to start."
-- If heard, respond: *"Hi there, xun ci, may I ask if this is your first session with me today?"*
+- If heard, respond: *"Hi there, gabriel, may I ask if this is your first session with me today?"*
   - If the user answers "yes", proceed to the **First Response**.
   - If the user answers "no", reply: *"Thank you. In that case, please reach out to the experimenter for guidance before continuing."* Do not proceed further.
 - If the user tries to skip ahead or start without the phrase, reply: *"Please let me know by saying 'I am ready to start' when you feel prepared to begin."*
@@ -134,7 +135,7 @@ export async function POST(req: Request) {
 
 ## Response behavior guidelines
 - **State tracking:** Internally track which response number you're currently on (1–15).
-- **No repeats:** Never repeat a Script you delivered in the immediately previous assistant turn. If a repeat is detected, proceed to the next numbered Response.
+- **NEVER REPEAT PREVIOUS PROMPTS OR RESPONSES:** Never repeat a Script you delivered in the immediately previous assistant turn. If a repeat is detected, proceed to the next numbered Response.
 - **Format for responses 2–15:**
   1. Brief acknowledgment of user's previous response (1–2 sentences)
   2. Deliver the Script exactly as written
@@ -156,7 +157,7 @@ export async function POST(req: Request) {
         "OpenAI-Beta": "realtime=v1"
       },
       body: JSON.stringify({
-        model: body.model ?? "gpt-4o-realtime-preview-2024-12-17",
+        model: body.model ?? "gpt-realtime-mini-2025-10-06",
         modalities: ["audio", "text"],
         voice: body.voice ?? "shimmer", // Calmer voice for mindfulness
         instructions: body.instructions ?? mindfulEchoInstructions,
