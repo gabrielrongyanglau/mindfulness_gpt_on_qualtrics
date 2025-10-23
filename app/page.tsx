@@ -119,30 +119,35 @@ export default function RealtimeMindfulness() {
     console.log(`Session data downloaded as ${filename}`);
   }
 
-  function checkForSessionCompletion(finalText: string) {
-    // Check if coach sent the final closing message
-    if (finalText.includes("slowly open your eyes")) {
-      waitingForFinalResponseRef.current = true;
-      console.log("Detected final prompt - waiting for user response");
-    }
+function checkForSessionCompletion(finalText: string) {
+  // Check if coach sent the final closing message (Fifteenth Response)
+  if (finalText.includes("slowly open your eyes") && !waitingForFinalResponseRef.current) {
+    waitingForFinalResponseRef.current = true;
+    console.log("Detected final prompt - waiting for user response");
+    return; // Don't do anything else yet
+  }
 
-    // Check for session completion signal after final response
-    if (finalText.includes("session has ended") || finalText.includes("SESSION_COMPLETE")) {
-      setSessionComplete(true);
-      waitingForFinalResponseRef.current = false;
-      // Trigger download after ensuring all messages including final user response are logged
+  // Only check for session completion if we're waiting for it
+  if (waitingForFinalResponseRef.current && 
+      (finalText.includes("SESSION_COMPLETE") || 
+       finalText.includes("Your mindfulness practice is now complete"))) {
+    setSessionComplete(true);
+    waitingForFinalResponseRef.current = false;
+    // Small delay to ensure the final coach message is in logs
+    setTimeout(() => {
       downloadSessionData();
       console.log("Session completed - downloading data");
-    }
+    }, 100);
   }
+}
 
-  function handleUserResponse(userText: string) {
-    // If we're waiting for final response and user responds
-    if (waitingForFinalResponseRef.current && userText.trim()) {
-      console.log("User provided final response - session will complete after coach acknowledgment");
-      downloadSessionData();
-    }
+function handleUserResponse(userText: string) {
+  // Just log that we received the final response, don't download yet
+  if (waitingForFinalResponseRef.current && userText.trim()) {
+    console.log("User provided final response - waiting for coach's final acknowledgment");
+    // Don't download here - wait for coach's SESSION_COMPLETE signal
   }
+}
 
   // --------- Logging helpers ---------
   function appendYou(text: string) {
