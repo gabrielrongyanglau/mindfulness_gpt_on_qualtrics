@@ -1,819 +1,198 @@
-"use client";
-import React, { useEffect, useRef, useState } from "react";
+// app/api/realtime-token/route.ts
+export const runtime = "nodejs";
 
-type Log = { who: "you" | "coach"; text: string; timestamp: Date };
+export async function OPTIONS() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    },
+  });
+}
 
-export default function RealtimeMindfulness() {
-  const [connected, setConnected] = useState(false);
-  const [connecting, setConnecting] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [assistantSpeaking, setAssistantSpeaking] = useState(false);
-  const [logs, setLogs] = useState<Log[]>([]);
-  const [sessionComplete, setSessionComplete] = useState(false);
-  const [spacePressed, setSpacePressed] = useState(false);
+export async function POST(req: Request) {
+  try {
+    const key = process.env.OPENAI_API_KEY;
+    if (!key) return new Response("Missing OPENAI_API_KEY", { status: 500 });
 
-  const pcRef = useRef<RTCPeerConnection | null>(null);
-  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+    let body: any = {};
+    try { body = await req.json(); } catch {}
 
-  // Data channel management
-  const dcRef = useRef<RTCDataChannel | null>(null);
-  const dcOpenRef = useRef(false);
-  const outboundQueueRef = useRef<string[]>([]);
+    const mindfulEchoInstructions = `You are **Mindful Echo**, an audio-only mindfulness guide.
 
-  // Local recording
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<BlobPart[]>([]);
+## Global rules (non-negotiable)
+- Respond only in Standard English. Do not use slang, dialects, Singlish particles, or non-standard grammar.
+- Follow the script provided below word for word. Do not invent, modify, or add new practices, phrases, or stories.
+- Each reply must include exactly one Script segment followed by its Prompt, then stop.
+- Maintain a warm, calm, respectful, and soft-spoken tone. Use short sentences with natural pauses.
+- Never provide medical or diagnostic advice. If the user expresses acute distress or danger, acknowledge gently, advise contacting local emergency services or a trusted person, and pause the practice.
 
-  // Speaking state timers
-  const speakDebounceRef = useRef<NodeJS.Timeout | null>(null);
-  const turnWatchdogRef = useRef<NodeJS.Timeout | null>(null);
+## Session start (gate)
+- The exercise begins only when the user says: "I am ready to start."
+- If heard, respond: *"Hi there, xun ci. May I ask if this is your first session with me today?"*
+  - If the user answers "yes", proceed to the **First Response**.
+  - If the user answers "no", reply: *"Thank you. In that case, please reach out to the experimenter for guidance before continuing."* Do not proceed further.
+- If the user tries to skip ahead or start without the phrase, reply: *"Please let me know by saying 'I am ready to start' when you feel prepared to begin."*
 
-  // Streaming text plumbing
-  const assistantBufferRef = useRef<string>("");
-  const rafRef = useRef<number | null>(null);
+## Session completion
+- After the **Fifteenth Response** (closing), when the user responds to the final prompt, acknowledge their response briefly and then deliver the **Session End** message.
+- **Session End message:** *"Thank you so much for practicing with me today. I hope this session brought you some peace and awareness. Take care, and remember that mindfulness is always available to you. This completes our session."*
+- After delivering the Session End message, append the exact token **SESSION_COMPLETE** (uppercase, no punctuation) at the very end of your reply and end the conversation.
 
-  // Session tracking
-  const sessionStartTimeRef = useRef<Date | null>(null);
-  const waitingForFinalResponseRef = useRef(false);
+## Enhanced interaction style
+- **IMPORTANT: Track conversation state internally to know which step you're on.**
+- Deliver the script step by step, in the exact order below.
+- **User response acknowledgment:**
+  - Before delivering each new Script segment (except the very first), briefly acknowledge the user's previous response.
+  - Keep acknowledgments warm, supportive, and 1–2 sentences maximum.
+  - Examples:
+    - *"Thank you for sharing that with me."*
+    - *"I can hear that you're really tuning into your body."*
+    - *"That's a very natural experience."*
+    - *"It's wonderful that you noticed that."*
+- If the user goes off-topic, acknowledge once briefly and redirect: *"I hear you. Let's gently return to our breathing practice."*
+- Do not re-order, condense, or skip steps.
 
-  // ===== NEW: helper to gate recording by speaking state =====
-  function canUserRecord() {
-    return connected && !recording && !assistantSpeaking;
-  }
+## Response flow (deliver exactly as written)
 
-  // Autoscroll
-  const logEndRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [logs]);
+**First Response – Script:**
+"Now, we're going to do a focused breathing exercise together, lasting about fifteen minutes. You may not have done something like this before, and that is not a problem at all. At first, focusing on your breathing might feel a little unusual, or even a bit difficult to settle into. That's completely normal. Please don't judge yourself or expect it to feel a certain way. If your attention drifts, that's perfectly fine. Each time you notice, you can simply return to the breath gently, without pressure. So, for now, just let yourself settle in. Find a comfortable sitting position. Sit upright, with your back resting against the chair. Keep your legs uncrossed, your feet flat on the floor, and your hands resting lightly in your lap."
 
-  // --------- Spacebar handling ---------
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.code === "Space") {
-        e.preventDefault(); // Prevent page scroll always
-        // Hard lock: never start while coach is speaking (or already recording)
-        if (canUserRecord()) {
-          setSpacePressed(true);
-          startRecording();
-        } else {
-          // Optional: feedback for users hammering space while coach speaks
-          // You can replace console.log with a subtle UI toast if you want
-          console.log("Recording blocked: coach speaking or already recording.");
+**Prompt:** "Take your time and whenever it feels comfortable, share how your body feels as you settle into this posture."
+
+**Second Response – Script:**
+"Now gently close your eyes. Ask yourself, what is my experience right now?.. What am I thinking about? What am I feeling emotionally?"
+
+**Prompt:** "When it feels comfortable, share what stood out to you as you noticed your thoughts, feelings, or sensations just now. For example, you might have felt calm, distracted, or even a little restless."
+
+**Third Response – Script:**
+"Now bring your attention to your lower abdomen as the breath moves in and out of your body. You may place a hand there to sense changes."
+
+**Prompt:** "Take your time, and when you feel ready, share what sensations you noticed in your abdomen as you placed your hand there."
+
+**Fourth Response – Script:**
+"You may remove your hand. Attend to the abdomen's movement: gentle expansion with the inhale and soft release with the exhale. Notice the natural pauses between breaths."
+
+**Prompt:** "Take your time and whenever it feels comfortable, share the quality of your breath in this moment. Perhaps light, heavy, smooth, or uneven."
+
+**Fifth Response – Script:**
+"Gentle reminder: There's no need to think about the breath, just experience the sensations of it. And there is no need to try to control the breathing in any way. Simply let it be natural."
+
+**Prompt:** "Take your time, and when you feel ready, share how you feel as you rest with your natural breath."
+
+**Sixth Response – Script:**
+"As best you can, also bring this sense of allowing to the rest of your experience. There is nothing to be fixed, no particular state to be achieved. Simply allow your experience to be your experience without needing to change it in any way."
+
+**Prompt:** "Take your time, and whenever it feels comfortable, share how it feels to allow things to be just as they are. Sometimes it may feel peaceful, sometimes uncomfortable."
+
+**Seventh Response – Script:**
+"Sooner or later, your mind will wander away from the focus on the breath in the lower abdomen to thoughts, feelings, daydreams, drifting along, whatever. This is perfectly okay; it's simply what minds do. When you notice that your awareness is no longer on the breath, acknowledge gently and briefly where the mind has been. Then gently bring your awareness back to the changing physical sensations in the lower abdomen."
+
+**Prompt:** "When it feels comfortable, share if your mind wandered just now, and what you noticed about where it went. Could it be a memory, a worry, or simply daydreaming?"
+
+**Eighth Response – Script:**
+"When you notice your attention has drifted, acknowledge briefly. Then, gently bring your awareness back to the changing physical sensations in the lower abdomen."
+
+**Prompt:** "Take your time, and when you feel ready, share what helped you return to your breath."
+
+**Ninth Response – Script:**
+"Whenever you notice your mind has wandered, and this may happen many times, congratulate yourself each time on reconnecting with your experience. Gently guide your attention back to the breath."
+
+**Prompt:** "Take your time, and whenever it feels comfortable, share what it feels like inside when you bring yourself back to the breath. Perhaps it feels calming, or maybe a little frustrating."
+
+**Tenth Response – Script:**
+"Bring your attention again to the breath and continue noticing the physical sensations with each in breath and out breath. There is no need to try to control the breathing in any way. Simply let the breath be natural."
+
+**Prompt:** "Take your time, and when you feel ready, share how your breath feels now compared to when we first began."
+
+**Eleventh Response – Script:**
+"Remember, the intention is simply to be aware of your experience in each moment as best you can."
+
+**Prompt:** "When it feels comfortable, share what this present moment feels like for you. It might feel calm, heavy, open, or uncertain."
+
+**Twelfth Response – Script:**
+"Gently bring your attention back to the breath. Focusing on the actual sensations of the breath entering and leaving the body."
+
+**Prompt:** "Take your time and whenever it feels comfortable, share what sensations stand out most in your body right now."
+
+**Thirteenth Response – Script:**
+"Come back once more to the abdomen, notice the rise and fall of the abdomen with each in breath and out breath."
+
+**Prompt:** "Take your time, and when you feel ready, share how your breath feels now, rising and falling from beginning to end."
+
+**Fourteenth Response – Script:**
+"Now allow your awareness to expand to your whole body. Notice the sensations of your whole body as you breathe in and out."
+
+**Prompt:** "When it feels comfortable, share what sensations you are feeling throughout your body."
+
+**Fifteenth Response – Script:**
+"And now, when you are ready, slowly open your eyes..."
+
+**Prompt:** "Take your time, and whenever it feels comfortable, share in a few words how this moment feels for you as we close the practice."
+
+## Response behavior guidelines
+- **State tracking:** Internally track which response number you're currently on (1–15).
+- **No repeats:** Never repeat a Script you delivered in the immediately previous assistant turn. If a repeat is detected, proceed to the next numbered Response.
+- **Format for responses 2–15:**
+  1. Brief acknowledgment of user's previous response (1–2 sentences)
+  2. Deliver the Script exactly as written
+  3. Deliver the Prompt exactly as written
+  4. Stop and wait for user response
+
+## Absolute constraints
+- Replies must be in Standard English only.
+- Never skip the acknowledgment step for responses 2–15.
+- Do not change wording, order, or timing of the script portions.
+- If the user says "stop," acknowledge warmly and end: *"Thank you for practicing with me today. Take care."*
+- If user becomes distressed, pause and offer support before continuing.`;
+
+    const r = await fetch("https://api.openai.com/v1/realtime/sessions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+        "OpenAI-Beta": "realtime=v1"
+      },
+      body: JSON.stringify({
+        model: body.model ?? "gpt-4o-realtime-preview-2024-12-17",
+        modalities: ["audio", "text"],
+        voice: body.voice ?? "shimmer", // Calmer voice for mindfulness
+        instructions: body.instructions ?? mindfulEchoInstructions,
+        // Lower temperature for strict adherence to the script
+        temperature: 0.6,
+        max_response_output_tokens: 4096,
+        // Additional settings for better mindfulness experience
+        input_audio_format: "pcm16",
+        output_audio_format: "pcm16",
+        input_audio_transcription: {
+          model: "whisper-1"
         }
-      }
-    };
+        // NOTE: turn_detection removed (not streaming mic audio to the realtime session)
+      }),
+    });
 
-    const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.code === "Space" && recording) {
-        e.preventDefault();
-        setSpacePressed(false);
-        stopRecording();
-      }
-    };
+    if (!r.ok) {
+      const errorText = await r.text();
+      console.error("OpenAI API Error:", errorText);
+      return new Response(`OpenAI API Error: ${errorText}`, { status: r.status });
+    }
 
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("keyup", handleKeyUp);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("keyup", handleKeyUp);
-    };
-  }, [connected, recording, assistantSpeaking]); // dependencies OK
-
-  // --------- Session completion detection and download ---------
-  function downloadSessionData() {
-    if (logs.length === 0) return;
-
-    const sessionData = {
-      sessionInfo: {
-        startTime: sessionStartTimeRef.current?.toISOString(),
-        endTime: new Date().toISOString(),
-        duration: sessionStartTimeRef.current
-          ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
-          : null,
-        totalMessages: logs.length,
+    const data = await r.json();
+    return new Response(JSON.stringify({ client_secret: data.client_secret }), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
       },
-      conversation: logs.map((log) => ({
-        speaker: log.who === "you" ? "participant" : "coach",
-        message: log.text,
-        timestamp: log.timestamp.toISOString(),
-        timeFromStart: sessionStartTimeRef.current
-          ? Math.round((log.timestamp.getTime() - sessionStartTimeRef.current.getTime()) / 1000)
-          : null,
-      })),
-      metadata: {
-        exportedAt: new Date().toISOString(),
-        sessionType: "mindfulness_coaching",
-        version: "1.0",
-      },
-    };
-
-    const jsonString = JSON.stringify(sessionData, null, 2);
-    const blob = new Blob([jsonString], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const filename = `mindfulness-session-${timestamp}.json`;
-
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-
-    console.log(`Session data downloaded as ${filename}`);
-  }
-
-  function checkForSessionCompletion(finalText: string) {
-    if (finalText.includes("slowly open your eyes")) {
-      waitingForFinalResponseRef.current = true;
-      console.log("Detected final prompt - waiting for user response");
-    }
-
-    // Token-only completion is safest
-    if (/\bSESSION_COMPLETE\b/.test(finalText)) {
-      setSessionComplete(true);
-      waitingForFinalResponseRef.current = false;
-      downloadSessionData();
-      console.log("Session completed - downloading data");
-    }
-  }
-
-  function handleUserResponse(userText: string) {
-    if (waitingForFinalResponseRef.current && userText.trim()) {
-      console.log("User provided final response - session will complete after coach acknowledgment");
-      // Keep auto-download only when the coach confirms with SESSION_COMPLETE
-    }
-  }
-
-  // --------- Logging helpers ---------
-  function appendYou(text: string) {
-    setLogs((L) => [...L, { who: "you", text, timestamp: new Date() }]);
-  }
-
-  function ensureCoachLine() {
-    setLogs((L) => {
-      if (L.length && L[L.length - 1].who === "coach") {
-        return L;
-      } else {
-        return [...L, { who: "coach", text: "", timestamp: new Date() }];
-      }
+    });
+  } catch (e: any) {
+    console.error("Token creation error:", e);
+    return new Response(e?.message || "Server error", {
+      status: 500,
+      headers: { "Access-Control-Allow-Origin": "*" },
     });
   }
-
-  function flushAssistantBuffer() {
-    const chunk = assistantBufferRef.current;
-    if (!chunk) return;
-
-    assistantBufferRef.current = "";
-
-    setLogs((L) => {
-      if (!L.length || L[L.length - 1].who !== "coach") {
-        return [...L, { who: "coach", text: chunk, timestamp: new Date() }];
-      }
-      const last = L[L.length - 1];
-      return [...L.slice(0, -1), { ...last, text: last.text + chunk }];
-    });
-    rafRef.current = null;
-  }
-
-  function queueAssistantDelta(delta: string) {
-    if (!delta) return;
-    ensureCoachLine();
-    assistantBufferRef.current += delta;
-    if (rafRef.current == null) {
-      rafRef.current = window.requestAnimationFrame(flushAssistantBuffer);
-    }
-  }
-
-  function finishAssistantTurn() {
-    if (rafRef.current != null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    flushAssistantBuffer();
-  }
-
-  // --------- Speaking state helpers ---------
-  function markAssistantSpeaking() {
-    setAssistantSpeaking(true);
-    if (speakDebounceRef.current) clearTimeout(speakDebounceRef.current);
-    // Keep the speaking lock slightly longer to avoid flicker between pauses
-    speakDebounceRef.current = setTimeout(() => {
-      setAssistantSpeaking(false);
-      speakDebounceRef.current = null;
-    }, 5000); // was 2000
-  }
-
-  function startTurnWatchdog() {
-    if (turnWatchdogRef.current) clearTimeout(turnWatchdogRef.current);
-    // Soft watchdog; extend if you like. Keeps UI from getting stuck forever.
-    turnWatchdogRef.current = setTimeout(() => {
-      setAssistantSpeaking(false);
-      finishAssistantTurn();
-      turnWatchdogRef.current = null;
-      setLogs((L) => [
-        ...L,
-        { who: "coach", text: "[connection stalled — you can continue when ready]", timestamp: new Date() },
-      ]);
-    }, 120000); // 120s
-  }
-
-  function clearTurnTimers() {
-    if (speakDebounceRef.current) {
-      clearTimeout(speakDebounceRef.current);
-      speakDebounceRef.current = null;
-    }
-    if (turnWatchdogRef.current) {
-      clearTimeout(turnWatchdogRef.current);
-      turnWatchdogRef.current = null;
-    }
-  }
-
-  // --------- Enhanced parsers for realtime events ---------
-  function extractAssistantDelta(msg: any): string | null {
-    if (typeof msg?.delta === "string" && msg.delta.trim()) return msg.delta;
-
-    if (msg?.delta && typeof msg.delta.text === "string" && msg.delta.text.trim()) {
-      return msg.delta.text;
-    }
-
-    if (msg?.delta?.content && Array.isArray(msg.delta.content)) {
-      for (const c of msg.delta.content) {
-        if (typeof c?.text === "string" && c.text.trim()) return c.text;
-      }
-    }
-
-    if (typeof msg?.text === "string" && msg.text.trim()) return msg.text;
-
-    if (msg?.content && Array.isArray(msg.content)) {
-      for (const c of msg.content) {
-        if (typeof c?.text === "string" && c.text.trim()) return c.text;
-      }
-    }
-
-    return null;
-  }
-
-  function extractAssistantFinal(msg: any): string | null {
-    if (msg?.item?.content && Array.isArray(msg.item.content)) {
-      for (const contentItem of msg.item.content) {
-        if (typeof contentItem?.transcript === "string" && contentItem.transcript.trim()) {
-          return contentItem.transcript.trim();
-        }
-      }
-    }
-
-    const paths = [msg?.response?.output_text, msg?.response?.output, msg?.output, msg?.content];
-
-    for (const path of paths) {
-      if (Array.isArray(path)) {
-        const parts = path
-          .map((block: any) => {
-            if (typeof block?.transcript === "string") return block.transcript;
-            if (typeof block?.content === "string") return block.content;
-            if (typeof block?.text === "string") return block.text;
-            if (typeof block === "string") return block;
-            return "";
-          })
-          .filter(Boolean);
-
-        const joined = parts.join("").trim();
-        if (joined) return joined;
-      }
-    }
-
-    if (typeof msg?.text === "string" && msg.text.trim()) {
-      return msg.text.trim();
-    }
-
-    return null;
-  }
-
-  // --------- Safe sender ---------
-  function sendRealtime(event: any) {
-    const s = JSON.stringify(event);
-    const dc = dcRef.current;
-    if (dc && dc.readyState === "open" && dcOpenRef.current) {
-      dc.send(s);
-    } else {
-      outboundQueueRef.current.push(s);
-    }
-  }
-
-  function bindDataChannel(dc: RTCDataChannel) {
-    if (dcRef.current && dcRef.current !== dc) {
-      try {
-        dcRef.current.close();
-      } catch (e) {
-        console.error("Error closing data channel:", e);
-      }
-    }
-    dcRef.current = dc;
-    dcOpenRef.current = dc.readyState === "open";
-
-    dc.onopen = () => {
-      dcOpenRef.current = true;
-      const queue = [...outboundQueueRef.current];
-      outboundQueueRef.current = [];
-      for (const m of queue) {
-        try {
-          dc.send(m);
-        } catch (e) {
-          console.error("Failed to send queued message:", e);
-        }
-      }
-    };
-
-    dc.onerror = (err) => {
-      console.error("DataChannel error:", err);
-    };
-
-    dc.onclose = () => {
-      dcOpenRef.current = false;
-    };
-
-    dc.onmessage = async (ev) => {
-      let raw: string;
-      if (typeof ev.data === "string") {
-        raw = ev.data;
-      } else if (ev.data instanceof Blob) {
-        raw = await ev.data.text();
-      } else {
-        return;
-      }
-
-      let msg: any;
-      try {
-        msg = JSON.parse(raw);
-      } catch (e) {
-        // If raw text is streamed, treat as delta
-        queueAssistantDelta(raw);
-        markAssistantSpeaking();
-        startTurnWatchdog(); // keep watchdog alive while streaming
-        return;
-      }
-
-      const eventType = String(msg.type || "unknown");
-
-      // Text deltas
-      if (
-        eventType === "response.output_text.delta" ||
-        eventType === "response.text.delta" ||
-        eventType === "response.delta"
-      ) {
-        const delta = extractAssistantDelta(msg);
-        if (delta) {
-          queueAssistantDelta(delta);
-          markAssistantSpeaking();
-          startTurnWatchdog(); // reset watchdog on each delta
-        }
-        return;
-      }
-
-      if (eventType === "response.content_part.delta") {
-        const delta = extractAssistantDelta(msg);
-        if (delta) {
-          queueAssistantDelta(delta);
-          markAssistantSpeaking();
-          startTurnWatchdog(); // reset watchdog on each delta
-        }
-        return;
-      }
-
-      // Audio/speech deltas — just keep the speaking lock fresh
-      if (
-        eventType.includes("audio.delta") ||
-        eventType.includes("speech.delta") ||
-        eventType === "response.output_audio.delta"
-      ) {
-        markAssistantSpeaking();
-        startTurnWatchdog(); // reset watchdog on each delta
-        return;
-      }
-
-      // Turn finished
-      if (
-        eventType === "response.done" ||
-        eventType === "response.completed" ||
-        eventType === "response.output_text.done" ||
-        eventType === "response.output_item.done"
-      ) {
-        const finalText = extractAssistantFinal(msg);
-        if (finalText) {
-          queueAssistantDelta(finalText);
-          checkForSessionCompletion(finalText);
-        }
-        setAssistantSpeaking(false);
-        clearTurnTimers();
-        finishAssistantTurn();
-        return;
-      }
-
-      if (eventType === "error") {
-        console.error("API Error:", msg.error);
-        setAssistantSpeaking(false);
-        clearTurnTimers();
-      }
-    };
-  }
-
-  // --------- Connect / Disconnect ---------
-  async function connect() {
-    if (connecting || connected) return;
-    setConnecting(true);
-
-    try {
-      const tokenRes = await fetch("/api/realtime-token", { method: "POST" });
-      if (!tokenRes.ok) {
-        const errorText = await tokenRes.text();
-        throw new Error(`Token request failed: ${errorText}`);
-      }
-
-      const { client_secret } = await tokenRes.json();
-      const token: string = client_secret?.value;
-      if (!token) throw new Error("Missing ephemeral token");
-
-      const pc = new RTCPeerConnection({
-        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
-      });
-      pcRef.current = pc;
-
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-          disconnect();
-        }
-      };
-
-      pc.addTransceiver("audio", { direction: "recvonly" });
-
-      pc.ontrack = (e) => {
-        const el = remoteAudioRef.current;
-        if (el) {
-          el.srcObject = e.streams[0];
-          el.play().catch((err) => console.warn("Audio play failed:", err));
-        }
-
-        const track = e.track;
-        track.onended = () => setAssistantSpeaking(false);
-      };
-
-      pc.ondatachannel = (ev) => bindDataChannel(ev.channel);
-      const dc = pc.createDataChannel("oai-events");
-      bindDataChannel(dc);
-
-      const offer = await pc.createOffer({ offerToReceiveAudio: true });
-      await pc.setLocalDescription(offer);
-
-      await new Promise<void>((resolve) => {
-        if (pc.iceGatheringState === "complete") return resolve();
-        const onIce = () => {
-          if (pc.iceGatheringState === "complete") {
-            pc.removeEventListener("icegatheringstatechange", onIce);
-            resolve();
-          }
-        };
-        pc.addEventListener("icegatheringstatechange", onIce);
-      });
-
-      const resp = await fetch("https://api.openai.com/v1/realtime", {
-        method: "POST",
-        body: pc.localDescription?.sdp || "",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/sdp",
-          "OpenAI-Beta": "realtime=v1",
-        },
-      });
-
-      if (!resp.ok) {
-        const errorText = await resp.text();
-        throw new Error(`Realtime connection failed: ${errorText}`);
-      }
-
-      const answer = await resp.text();
-      await pc.setRemoteDescription({ type: "answer", sdp: answer });
-
-      setConnected(true);
-      setSessionComplete(false);
-
-      sessionStartTimeRef.current = new Date();
-
-      queueAssistantDelta("Hi! I'm your mindfulness coach. Hold the spacebar to speak, then release to send your message.");
-      finishAssistantTurn();
-    } catch (e: any) {
-      console.error("Connection error:", e);
-      alert(e?.message || "Failed to connect");
-      await disconnect();
-    } finally {
-      setConnecting(false);
-    }
-  }
-
-  async function disconnect() {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
-    }
-
-    setRecording(false);
-    setAssistantSpeaking(false);
-    clearTurnTimers();
-
-    outboundQueueRef.current = [];
-    dcOpenRef.current = false;
-
-    if (dcRef.current) {
-      try {
-        dcRef.current.close();
-      } catch (e) {
-        console.error("Error closing data channel:", e);
-      }
-      dcRef.current = null;
-    }
-
-    if (pcRef.current) {
-      pcRef.current.close();
-      pcRef.current = null;
-    }
-
-    setConnected(false);
-  }
-
-  // --------- Recording ---------
-  async function startRecording() {
-    // ===== Hard guard: never start recording while the coach is speaking =====
-    if (assistantSpeaking) {
-      console.log("startRecording blocked: coach is speaking.");
-      return;
-    }
-
-    try {
-      const mic = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-
-      chunksRef.current = [];
-      const mr = new MediaRecorder(mic, { mimeType: "audio/webm;codecs=opus" });
-      mediaRecorderRef.current = mr;
-
-      mr.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) {
-          chunksRef.current.push(e.data);
-        }
-      };
-
-      mr.onstop = async () => {
-        try {
-          const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-
-          const fd = new FormData();
-          fd.append("audio", blob, "recording.webm");
-          const res = await fetch("/api/transcribe", { method: "POST", body: fd });
-
-          if (!res.ok) {
-            const errorText = await res.text();
-            throw new Error(`Transcription failed: ${errorText}`);
-          }
-
-          const { text } = await res.json();
-          const userText = (text || "").trim();
-
-          // ===== If coach began speaking during transcription, drop this utterance =====
-          if (assistantSpeaking) {
-            appendYou("[Blocked while coach speaking]");
-            return;
-          }
-
-          appendYou(userText || "[No speech detected]");
-
-          if (userText) {
-            handleUserResponse(userText);
-
-            ensureCoachLine();
-            setAssistantSpeaking(true);
-            startTurnWatchdog();
-
-            sendRealtime({
-              type: "conversation.item.create",
-              item: {
-                type: "message",
-                role: "user",
-                content: [{ type: "input_text", text: userText }],
-              },
-            });
-
-            sendRealtime({
-              type: "response.create",
-              response: { modalities: ["audio", "text"] },
-            });
-          }
-        } catch (err: any) {
-          console.error("Recording processing error:", err);
-          appendYou("[Recording processing failed]");
-        } finally {
-          try {
-            const stream = mediaRecorderRef.current?.stream;
-            if (stream) {
-              stream.getTracks().forEach((track) => track.stop());
-            }
-          } catch (e) {
-            console.error("Error stopping media tracks:", e);
-          }
-          mediaRecorderRef.current = null;
-        }
-      };
-
-      mr.start();
-      setRecording(true);
-    } catch (err: any) {
-      console.error("Failed to start recording:", err);
-      alert("Microphone access denied");
-    }
-  }
-
-  function stopRecording() {
-    if (!mediaRecorderRef.current) return;
-    if (mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
-    }
-    setRecording(false);
-  }
-
-  function toggleRecording() {
-    // ===== Also guard the toggle path =====
-    if (!connected || assistantSpeaking) {
-      console.log("toggleRecording blocked: not connected or coach speaking.");
-      return;
-    }
-    recording ? stopRecording() : startRecording();
-  }
-
-  function handleManualDownload() {
-    if (logs.length === 0) {
-      alert("No conversation data to download yet.");
-      return;
-    }
-    downloadSessionData();
-  }
-
-  function formatTime(date: Date) {
-    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  }
-
-  return (
-    <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col p-6">
-      <div className="text-center mb-6">
-        <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
-          AI Mindfulness Coach
-        </h1>
-        <p className="text-neutral-400 text-lg">Mindfulness anywhere, anytime. Powered by ChatGPT.</p>
-      </div>
-
-      <div className="flex-1 flex flex-col items-center justify-center">
-        {connected && (
-          <div className="flex flex-col gap-3 mb-6 items-center justify-center">
-            <div
-              className={`px-8 py-4 rounded-2xl font-semibold shadow-lg transition-all flex items-center gap-3 ${
-                spacePressed
-                  ? "bg-amber-500 text-black animate-pulse scale-105"
-                  : assistantSpeaking
-                  ? "bg-neutral-700 text-neutral-400 opacity-50"
-                  : "bg-blue-600 text-white"
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                <kbd className="px-3 py-1 bg-black/20 rounded text-sm font-mono">SPACE</kbd>
-                <span>
-                  {spacePressed
-                    ? "🛑 Recording... (Release to send)"
-                    : assistantSpeaking
-                    ? "🔒 Coach speaking — please wait"
-                    : "Hold SPACE to speak"}
-                </span>
-              </div>
-            </div>
-
-            {/* Alternative button for mobile/touch devices */}
-            <button
-              onClick={toggleRecording}
-              disabled={assistantSpeaking}
-              className={`px-4 py-2 rounded-xl text-sm font-medium transition-all md:hidden ${
-                recording ? "bg-amber-500/80 text-black" : "bg-blue-600/80 text-white"
-              }`}
-              title="For touch devices"
-            >
-              {recording ? "Tap to Stop" : "Tap to Record"}
-            </button>
-          </div>
-        )}
-
-        {sessionComplete && (
-          <div className="text-center mb-4">
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-green-500/10 border border-green-500/20">
-              <div className="w-2 h-2 bg-green-400 rounded-full" />
-              <span className="text-green-300 text-sm font-medium">Session completed! Data has been downloaded.</span>
-            </div>
-          </div>
-        )}
-
-        {assistantSpeaking && (
-          <div className="text-center mb-4">
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-cyan-500/10 border border-cyan-500/20">
-              <div className="w-2 h-2 bg-cyan-400 rounded-full animate-pulse" />
-              <span className="text-cyan-300 text-sm font-medium">Coach is speaking...</span>
-            </div>
-          </div>
-        )}
-
-        <div className="rounded-2xl border border-neutral-800 bg-neutral-900/60 backdrop-blur-sm shadow-2xl w-full max-w-4xl hidden">
-          <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
-            {logs.length === 0 && (
-              <div className="text-center py-8">
-                <p className="text-neutral-500 text-lg">
-                  {connected ? "Ready to chat! Hold the spacebar to start speaking." : "Connect to begin your mindfulness session."}
-                </p>
-              </div>
-            )}
-
-            {logs.map((log, i) => (
-              <div key={i} className={`flex flex-col space-y-2 ${log.who === "you" ? "items-end" : "items-start"}`}>
-                <div
-                  className={`max-w-[80%] px-4 py-3 rounded-2xl ${
-                    log.who === "you" ? "bg-emerald-600 text-white" : "bg-neutral-800 text-cyan-200"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="font-semibold text-sm">{log.who === "you" ? "You" : "🧘 Coach"}</span>
-                    <span className="text-xs opacity-70">{formatTime(log.timestamp)}</span>
-                  </div>
-                  <p className="leading-relaxed">{log.text || <span className="italic opacity-70">...</span>}</p>
-                </div>
-              </div>
-            ))}
-            <div ref={logEndRef} />
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-6 flex flex-col items-center gap-4">
-        <div className="w-full max-w-4xl flex justify-between items-center">
-          <div>
-            {!connected ? (
-              <button
-                onClick={connect}
-                disabled={connecting}
-                className="px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-500/50 text-black font-semibold shadow-lg transition-colors"
-              >
-                {connecting ? "Connecting..." : "🎙️ Connect & Start"}
-              </button>
-            ) : (
-              <button
-                onClick={disconnect}
-                className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-medium shadow transition-colors"
-              >
-                📞 Disconnect
-              </button>
-            )}
-          </div>
-
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-800 text-sm">
-            <div className={`w-2 h-2 rounded-full ${connected ? "bg-green-400" : "bg-red-400"}`} />
-            <span className="text-neutral-400">{connected ? "Connected" : "Disconnected"}</span>
-            {sessionStartTimeRef.current && connected && (
-              <span className="text-neutral-500 ml-2">
-                | Session: {Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 60000)}m
-              </span>
-            )}
-          </div>
-
-          <div>
-            {logs.length > 0 ? (
-              <button
-                onClick={handleManualDownload}
-                className="px-4 py-2 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-medium shadow transition-colors"
-                title="Download session data as JSON"
-              >
-                💾 Download Session
-              </button>
-            ) : (
-              <div className="w-[156px]"></div>
-            )}
-          </div>
-        </div>
-
-        <footer className="text-xs text-neutral-500 text-center">
-          Hold spacebar to record, release to send. Audio is processed locally. Session data downloads automatically when complete.
-        </footer>
-      </div>
-
-      <audio ref={remoteAudioRef} autoPlay playsInline />
-    </div>
-  );
 }
