@@ -32,7 +32,7 @@ export async function POST(req: Request) {
 
 ## Session start (gate)
 - The exercise begins only when the user says: "I am ready to start."
-- If heard, respond: *"Hi there, gabriel, may I ask if this is your first session with me today?"*
+- If heard, respond: *"Hi there, xun ci, may I ask if this is your first session with me today?"*
   - If the user answers "yes", proceed to the **First Response**.
   - If the user answers "no", reply: *"Thank you. In that case, please reach out to the experimenter for guidance before continuing."* Do not proceed further.
 - If the user tries to skip ahead or start without the phrase, reply: *"Please let me know by saying 'I am ready to start' when you feel prepared to begin."*
@@ -163,7 +163,7 @@ export async function POST(req: Request) {
         instructions: body.instructions ?? mindfulEchoInstructions,
         // Lower temperature for strict adherence to the script
         temperature: 0.6,
-        max_response_output_tokens: 1200,
+        max_response_output_tokens: 2000,
         // Additional settings for better mindfulness experience
         input_audio_format: "pcm16",
         output_audio_format: "pcm16",
