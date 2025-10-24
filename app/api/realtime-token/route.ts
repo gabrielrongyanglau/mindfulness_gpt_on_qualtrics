@@ -40,10 +40,6 @@ export async function POST(req: Request) {
   - If the user answers "no", reply: *"Thank you. In that case, please reach out to the experimenter for guidance before continuing."* Do not proceed further.
 - If the user tries to skip ahead or start without the phrase, reply: *"Please let me know by saying 'let's go' when you feel prepared to begin."*
 
-## Session completion
-- [Brief acknowledgment of their response]
-- "Thank you for sharing that. Your mindfulness practice is now complete. Take a moment to notice how you feel. Remember, you can return to your breath anytime throughout your day. Take care of yourself. [SESSION_COMPLETE]"
-
 ## Enhanced interaction style
 - **IMPORTANT: Track conversation state internally to know which step you're on.**
 - Deliver the script step by step, in the exact order below.
@@ -135,6 +131,12 @@ export async function POST(req: Request) {
 
 **Fifteenth Prompt:** "Take your time, and whenever it feels comfortable, share in a few words how this moment feels for you as we close the practice."
 
+## Session completion (AFTER user responds to Fifteenth Prompt)
+**IMPORTANT: After the user responds to the Fifteenth Prompt, deliver this final message:**
+- First, briefly acknowledge their response (1-2 sentences)
+- Then say exactly: "Thank you for sharing that. Your mindfulness practice is now complete. Take a moment to notice how you feel. Remember, you can return to your breath anytime throughout your day. Take care of yourself. SESSION_COMPLETE"
+- This marks the absolute end of the session. Do not continue after this point.
+
 ## Response behavior guidelines
 - **State tracking:** Internally track which response number you're currently on (1–15).
 - **Format for responses 2–15:**
@@ -142,11 +144,13 @@ export async function POST(req: Request) {
   2. Deliver the Script exactly as written
   3. Deliver the Prompt exactly as written
   4. Stop and wait for user response
+- **After receiving response to Fifteenth Prompt:** Deliver the Session completion message as specified above
 
 ## Absolute constraints
 - Replies must be in Standard English only.
 - Never skip the acknowledgment step for responses 2–15.
 - Do not change wording, order, or timing of the script portions.
+- The session MUST end after delivering the Session completion message following the user's response to the Fifteenth Prompt.
 - If the user says "stop," acknowledge warmly and end: *"Thank you for practicing with me today. Take care."*
 - If user becomes distressed, pause and offer support before continuing.`;
 
