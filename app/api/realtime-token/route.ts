@@ -166,19 +166,19 @@ export async function POST(req: Request) {
         "OpenAI-Beta": "realtime=v1"
       },
       body: JSON.stringify({
-        model: body.model ?? "gpt-4o-realtime-preview-2024-12-17",
+        model: body.model ?? "gpt-realtime-mini-2025-10-06",
         modalities: ["audio", "text"],
         voice: body.voice ?? "shimmer", // Calmer voice for mindfulness
         instructions: body.instructions ?? mindfulEchoInstructions,
         // Enhanced settings for mindfulness session
         turn_detection: {
           type: "server_vad",
-          threshold: 0.4, // Slightly more sensitive
+          threshold: 0.3, // Slightly more sensitive
           prefix_padding_ms: 400,
           silence_duration_ms: 2000 // Allow for longer pauses during reflection
         },
         temperature: 0.8, // Very consistent responses
-        max_response_output_tokens: 4096,
+        max_response_output_tokens: 1500,
         // Additional settings for better mindfulness experience
         input_audio_format: "pcm16",
         output_audio_format: "pcm16",
