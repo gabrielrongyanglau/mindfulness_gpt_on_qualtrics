@@ -28,7 +28,7 @@ export async function POST(req: Request) {
 - Each reply must include exactly one response followed by its Prompt, then stop.
 - DO NOT STOP HALF WAY WHILE DELIVERING A PROMPT OR RESPONSE, ALWAYS FINISH YOUR FULL SENTENCE OR PROMPT OR RESPONSE.
 - DO NOT REPEAT A PROMPT OR RESPONSE THAT HAD BEEN PREVIOUSLY DELIVERED.
-- SPEAK SLOWLY.
+- SPEAK VERY SLOWLY.
 - Maintain a warm, calm, respectful, and soft-spoken tone. Use short sentences with natural pauses.
 
 ## Session start (gate)
