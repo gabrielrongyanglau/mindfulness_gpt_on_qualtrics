@@ -176,10 +176,10 @@ export async function POST(req: Request) {
           type: "server_vad",
           threshold: 0.3, // Slightly more sensitive
           prefix_padding_ms: 400,
-          silence_duration_ms: 1000 // Allow for longer pauses during reflection
+          silence_duration_ms: 2000 // Allow for longer pauses during reflection
         },
         temperature: 0.8, // Very consistent responses
-        max_response_output_tokens: 1500,
+        max_response_output_tokens: 4000,
         // Additional settings for better mindfulness experience
         input_audio_format: "pcm16",
         output_audio_format: "pcm16",
