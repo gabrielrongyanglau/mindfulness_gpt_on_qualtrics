@@ -179,7 +179,7 @@ export async function POST(req: Request) {
           silence_duration_ms: 2000 // Allow for longer pauses during reflection
         },
         temperature: 0.8, // Very consistent responses
-        max_response_output_tokens: 4000,
+        max_response_output_tokens: 3000,
         // Additional settings for better mindfulness experience
         input_audio_format: "pcm16",
         output_audio_format: "pcm16",
