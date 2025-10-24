@@ -177,7 +177,7 @@ export async function POST(req: Request) {
           type: "server_vad",
           threshold: 0.3, // Slightly more sensitive
           prefix_padding_ms: 400,
-          silence_duration_ms: 2000 // Allow for longer pauses during reflection
+          silence_duration_ms: 5000 // Allow for longer pauses during reflection
         },
         temperature: 0.8, // Very consistent responses
         max_response_output_tokens: 3000,
