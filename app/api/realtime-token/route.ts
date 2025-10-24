@@ -179,7 +179,7 @@ export async function POST(req: Request) {
           prefix_padding_ms: 400,
           silence_duration_ms: 5000 // Allow for longer pauses during reflection
         },
-        temperature: 0.8, // Very consistent responses
+        temperature: 0.6, // Very consistent responses
         max_response_output_tokens: 3000,
         // Additional settings for better mindfulness experience
         input_audio_format: "pcm16",
