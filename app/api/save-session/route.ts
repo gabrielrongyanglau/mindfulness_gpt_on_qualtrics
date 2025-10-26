@@ -28,7 +28,9 @@ export async function POST(req: NextRequest) {
 
     const jsonString = JSON.stringify(body, null, 2);
     const byteLength = Buffer.byteLength(jsonString, "utf8");
-    if (byteLength > MAX_BYTES) return err("Payload too large", 413, { maxBytes: MAX_BYTES, gotBytes: byteLength });
+    if (byteLength > MAX_BYTES) {
+      return err("Payload too large", 413, { maxBytes: MAX_BYTES, gotBytes: byteLength });
+    }
 
     // Stable key from client; reusing same pathname overwrites the existing blob
     const pathname: string =
@@ -55,10 +57,10 @@ export async function POST(req: NextRequest) {
     let emailedTo: string[] = [];
     if (resend && EMAIL_FROM && EMAIL_TO) {
       emailedTo = EMAIL_TO.split(",").map((s) => s.trim()).filter(Boolean);
-      const result = await resend.emails.send({
+      const { data, error } = await resend.emails.send({
         from: EMAIL_FROM,
         to: emailedTo,
-        subject: `Mindfulness session transcript`,
+        subject: "Mindfulness session transcript",
         text: `Your transcript is attached.\nStored at: ${url}\nFile: ${savedPath}\n`,
         attachments: [
           {
@@ -67,8 +69,11 @@ export async function POST(req: NextRequest) {
           },
         ],
       });
-      // @ts-expect-error: typings may expose data.id
-      emailId = result?.data?.id || null;
+      if (error) {
+        // Optional: surface email failure but still succeed the blob upload
+        console.error("Resend error:", error);
+      }
+      emailId = data?.id ?? null;
     }
 
     return ok({
@@ -76,7 +81,7 @@ export async function POST(req: NextRequest) {
       blobPath: url,
       emailed: emailedTo,
       emailId,
-      overwritten: true, // we always reuse the same pathname for a session
+      overwritten: true, // we reuse the same pathname for a session
     });
   } catch (e: any) {
     return err(e?.message || "Unknown error", 500);
