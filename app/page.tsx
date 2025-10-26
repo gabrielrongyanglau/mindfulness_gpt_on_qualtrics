@@ -11,6 +11,8 @@ export default function RealtimeMindfulness() {
   const [logs, setLogs] = useState<Log[]>([]);
   const [sessionComplete, setSessionComplete] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
+  const [savingSession, setSavingSession] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<{success?: boolean; message?: string} | null>(null);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -73,8 +75,74 @@ export default function RealtimeMindfulness() {
     };
   }, [connected, recording, assistantSpeaking]);
 
-  // --------- Session completion detection and download ---------
-  function downloadSessionData() {
+  // --------- Session completion detection and save to cloud ---------
+  async function saveSessionToCloud() {
+    if (logs.length === 0) return;
+
+    setSavingSession(true);
+    setSaveStatus(null);
+
+    const sessionData = {
+      sessionInfo: {
+        startTime: sessionStartTimeRef.current?.toISOString(),
+        endTime: new Date().toISOString(),
+        duration: sessionStartTimeRef.current 
+          ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
+          : null,
+        totalMessages: logs.length
+      },
+      conversation: logs.map(log => ({
+        speaker: log.who === "you" ? "participant" : "coach",
+        message: log.text,
+        timestamp: log.timestamp.toISOString(),
+        timeFromStart: sessionStartTimeRef.current 
+          ? Math.round((log.timestamp.getTime() - sessionStartTimeRef.current.getTime()) / 1000)
+          : null
+      })),
+      metadata: {
+        exportedAt: new Date().toISOString(),
+        sessionType: "mindfulness_coaching",
+        version: "1.0"
+      }
+    };
+
+    try {
+      const response = await fetch('/api/save-session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(sessionData),
+      });
+
+      const result = await response.json();
+      
+      if (result.success) {
+        setSaveStatus({
+          success: true,
+          message: 'Session saved to cloud and email sent successfully!'
+        });
+        console.log('Session saved to cloud:', result.blobPath);
+      } else {
+        setSaveStatus({
+          success: false,
+          message: `Failed to save: ${result.error}`
+        });
+        console.error('Failed to save session:', result.error);
+      }
+    } catch (error: any) {
+      setSaveStatus({
+        success: false,
+        message: `Error: ${error?.message || 'Unknown error'}`
+      });
+      console.error('Error saving session:', error);
+    } finally {
+      setSavingSession(false);
+    }
+  }
+
+  // Optional: Keep local download as backup
+  function downloadSessionDataLocally() {
     if (logs.length === 0) return;
 
     const sessionData = {
@@ -116,7 +184,7 @@ export default function RealtimeMindfulness() {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
 
-    console.log(`Session data downloaded as ${filename}`);
+    console.log(`Session data downloaded locally as ${filename}`);
   }
 
   function checkForSessionCompletion(finalText: string) {
@@ -130,9 +198,9 @@ export default function RealtimeMindfulness() {
     if (finalText.includes("session has ended") || finalText.includes("SESSION_COMPLETE")) {
       setSessionComplete(true);
       waitingForFinalResponseRef.current = false;
-      // Trigger download after ensuring all messages including final user response are logged
-      downloadSessionData();
-      console.log("Session completed - downloading data");
+      // Save to cloud instead of downloading
+      saveSessionToCloud();
+      console.log("Session completed - saving to cloud");
     }
   }
 
@@ -140,7 +208,7 @@ export default function RealtimeMindfulness() {
     // If we're waiting for final response and user responds
     if (waitingForFinalResponseRef.current && userText.trim()) {
       console.log("User provided final response - session will complete after coach acknowledgment");
-      downloadSessionData();
+      // Cloud save will happen when coach responds with completion message
     }
   }
 
@@ -622,12 +690,12 @@ export default function RealtimeMindfulness() {
     recording ? stopRecording() : startRecording();
   }
 
-  function handleManualDownload() {
+  function handleManualSave() {
     if (logs.length === 0) {
-      alert("No conversation data to download yet.");
+      alert("No conversation data to save yet.");
       return;
     }
-    downloadSessionData();
+    saveSessionToCloud();
   }
 
   function formatTime(date: Date) {
@@ -684,11 +752,41 @@ export default function RealtimeMindfulness() {
           </div>
         )}
 
-        {sessionComplete && (
+        {/* Save Status Display */}
+        {(sessionComplete || savingSession || saveStatus) && (
           <div className="text-center mb-4">
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-green-500/10 border border-green-500/20">
-              <div className="w-2 h-2 bg-green-400 rounded-full" />
-              <span className="text-green-300 text-sm font-medium">Session completed! Data has been downloaded.</span>
+            <div className={`inline-flex items-center gap-2 px-4 py-2 rounded-full border ${
+              savingSession 
+                ? "bg-blue-500/10 border-blue-500/20" 
+                : saveStatus?.success 
+                  ? "bg-green-500/10 border-green-500/20" 
+                  : saveStatus 
+                    ? "bg-red-500/10 border-red-500/20"
+                    : "bg-green-500/10 border-green-500/20"
+            }`}>
+              <div className={`w-2 h-2 rounded-full ${
+                savingSession 
+                  ? "bg-blue-400 animate-pulse" 
+                  : saveStatus?.success 
+                    ? "bg-green-400" 
+                    : saveStatus 
+                      ? "bg-red-400"
+                      : "bg-green-400"
+              }`} />
+              <span className={`text-sm font-medium ${
+                savingSession 
+                  ? "text-blue-300" 
+                  : saveStatus?.success 
+                    ? "text-green-300" 
+                    : saveStatus 
+                      ? "text-red-300"
+                      : "text-green-300"
+              }`}>
+                {savingSession 
+                  ? "Saving session to cloud..." 
+                  : saveStatus?.message 
+                    || (sessionComplete && "Session completed! Data will be saved automatically.")}
+              </span>
             </div>
           </div>
         )}
@@ -781,23 +879,34 @@ export default function RealtimeMindfulness() {
             )}
           </div>
 
-          <div>
-            {logs.length > 0 ? (
-              <button
-                onClick={handleManualDownload}
-                className="px-4 py-2 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-medium shadow transition-colors"
-                title="Download session data as JSON"
-              >
-                💾 Download Session
-              </button>
-            ) : (
-              <div className="w-[156px]"></div>
+          <div className="flex gap-2">
+            {logs.length > 0 && (
+              <>
+                <button
+                  onClick={handleManualSave}
+                  disabled={savingSession}
+                  className="px-4 py-2 rounded-2xl bg-purple-600 hover:bg-purple-700 disabled:bg-purple-600/50 text-white font-medium shadow transition-colors"
+                  title="Save session to cloud"
+                >
+                  ☁️ {savingSession ? 'Saving...' : 'Save to Cloud'}
+                </button>
+                <button
+                  onClick={downloadSessionDataLocally}
+                  className="px-4 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-medium shadow transition-colors"
+                  title="Download session data locally"
+                >
+                  💾 Download
+                </button>
+              </>
+            )}
+            {logs.length === 0 && (
+              <div className="w-[280px]"></div>
             )}
           </div>
         </div>
 
         <footer className="text-xs text-neutral-500 text-center">
-          Hold spacebar to record, release to send. Audio is processed locally. Session data downloads automatically when complete.
+          Hold spacebar to record, release to send. Audio is processed locally. Session data is saved to the cloud when complete.
         </footer>
       </div>
 
