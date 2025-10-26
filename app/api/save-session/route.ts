@@ -5,112 +5,86 @@ import { NextRequest, NextResponse } from "next/server";
 import { put } from "@vercel/blob";
 import { Resend } from "resend";
 
-// ---------- Config ----------
-const MAX_BYTES = 5 * 1024 * 1024; // 5 MB guard
+const MAX_BYTES = 5 * 1024 * 1024; // 5MB guard
 
 const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
 const EMAIL_FROM = process.env.EMAIL_FROM || "";
 const EMAIL_TO = process.env.EMAIL_TO || "";
-const BLOB_RW_TOKEN = process.env.BLOB_READ_WRITE_TOKEN || ""; // required locally; on Vercel, storage is auto-wired
+const BLOB_RW_TOKEN = process.env.BLOB_READ_WRITE_TOKEN || "";
 
 const resend = RESEND_API_KEY ? new Resend(RESEND_API_KEY) : null;
-
-// ---------- Helpers ----------
-function nowStamp() {
-  return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-}
 
 function ok(data: any, init: number = 200) {
   return NextResponse.json(data, { status: init });
 }
-
 function err(message: string, init = 400, extra?: Record<string, any>) {
   return NextResponse.json({ success: false, error: message, ...(extra || {}) }, { status: init });
 }
 
-function ensureEmailConfig() {
-  return !!(RESEND_API_KEY && EMAIL_FROM && EMAIL_TO);
-}
-
-// ---------- Route ----------
 export async function POST(req: NextRequest) {
   try {
-    // 1) Parse body
     const body = await req.json().catch(() => null);
-    if (!body || typeof body !== "object") {
-      return err("Invalid JSON body", 400);
-    }
+    if (!body || typeof body !== "object") return err("Invalid JSON body", 400);
 
     const jsonString = JSON.stringify(body, null, 2);
     const byteLength = Buffer.byteLength(jsonString, "utf8");
-    if (byteLength > MAX_BYTES) {
-      return err("Payload too large", 413, { maxBytes: MAX_BYTES, gotBytes: byteLength });
-    }
+    if (byteLength > MAX_BYTES) return err("Payload too large", 413, { maxBytes: MAX_BYTES, gotBytes: byteLength });
 
-    // 2) Persist to Vercel Blob (public; private not supported yet)
-    const ts = nowStamp();
-    const filename = `sessions/mindfulness-session-${ts}.json`;
+    // Stable key from client so we overwrite if a second save happens
+    const pathname: string =
+      typeof body.blobPathname === "string" && body.blobPathname.length
+        ? body.blobPathname
+        : `sessions/${(body.sessionInfo?.startTime || Date.now()).toString()}.json`;
 
+    // Upload to Blob (public; overwrite same pathname)
     const putOpts: Parameters<typeof put>[2] = {
-      access: "public",              // only "public" supported currently
+      access: "public",
+      addRandomSuffix: false,    // keep same URL across overwrites
+      allowOverwrite: true,      // overwrite if it exists
       contentType: "application/json",
-      addRandomSuffix: true,         // make URL hard to guess
+      cacheControlMaxAge: 60,    // shorter cache to surface new content sooner
     };
-
-    // Use token locally; Vercel automatically injects auth in prod
     if (BLOB_RW_TOKEN) (putOpts as any).token = BLOB_RW_TOKEN;
 
-    const { url } = await put(
-      filename,
+    const { url, pathname: savedPath } = await put(
+      pathname,
       new Blob([jsonString], { type: "application/json" }),
       putOpts
     );
 
-    // 3) Email the transcript (attachment + link)
-    if (!ensureEmailConfig() || !resend) {
-      // If email not configured, still return success for storage
-      return ok({
-        success: true,
-        blobPath: url,
-        emailed: [],
-        note: "Email not sent (missing RESEND_API_KEY/EMAIL_FROM/EMAIL_TO).",
+    // Email (attachment + link) if configured
+    let emailId: string | null = null;
+    let emailedTo: string[] = [];
+    if (resend && EMAIL_FROM && EMAIL_TO) {
+      emailedTo = EMAIL_TO.split(",").map((s) => s.trim()).filter(Boolean);
+      const result = await resend.emails.send({
+        from: EMAIL_FROM,
+        to: emailedTo,
+        subject: `Mindfulness session transcript`,
+        text: `Your transcript is attached.\nStored at: ${url}\nFile: ${savedPath}\n`,
+        attachments: [
+          {
+            filename: savedPath.split("/").pop() || "session.json",
+            content: Buffer.from(jsonString),
+          },
+        ],
       });
+      // @ts-expect-error: typings may expose data.id
+      emailId = result?.data?.id || null;
     }
 
-    const toList = EMAIL_TO.split(",").map((s) => s.trim()).filter(Boolean);
-
-    const subject = `Mindfulness session transcript • ${ts}`;
-    const textSummary = [
-      "Your mindfulness session transcript is attached as a JSON file.",
-      "",
-      `File name: ${filename.split("/").pop()}`,
-      `Approx size: ${(byteLength / 1024).toFixed(1)} KB`,
-      `Stored at: ${url}`,
-      "",
-      "Tip: keep this email for your records.",
-    ].join("\n");
-
-    await resend.emails.send({
-      from: EMAIL_FROM,
-      to: toList,
-      subject,
-      text: textSummary,
-      // Do NOT include contentType/content_type here; Resend infers from filename
-      attachments: [
-        {
-          filename: filename.split("/").pop()!,
-          content: Buffer.from(jsonString),
-        },
-      ],
+    return ok({
+      success: true,
+      blobPath: url,
+      emailed: emailedTo,
+      emailId,
+      overwritten: true,
     });
-
-    return ok({ success: true, blobPath: url, emailed: toList });
   } catch (e: any) {
     return err(e?.message || "Unknown error", 500);
   }
 }
 
-// (Optional) CORS preflight if this endpoint may be called cross-origin
 export async function OPTIONS() {
   return new Response(null, {
     status: 204,
@@ -121,4 +95,3 @@ export async function OPTIONS() {
     },
   });
 }
-
