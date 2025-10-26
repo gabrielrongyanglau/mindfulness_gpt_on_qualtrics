@@ -30,19 +30,17 @@ export async function POST(req: NextRequest) {
     const byteLength = Buffer.byteLength(jsonString, "utf8");
     if (byteLength > MAX_BYTES) return err("Payload too large", 413, { maxBytes: MAX_BYTES, gotBytes: byteLength });
 
-    // Stable key from client so we overwrite if a second save happens
+    // Stable key from client; reusing same pathname overwrites the existing blob
     const pathname: string =
       typeof body.blobPathname === "string" && body.blobPathname.length
         ? body.blobPathname
         : `sessions/${(body.sessionInfo?.startTime || Date.now()).toString()}.json`;
 
-    // Upload to Blob (public; overwrite same pathname)
     const putOpts: Parameters<typeof put>[2] = {
       access: "public",
-      addRandomSuffix: false,    // keep same URL across overwrites
-      allowOverwrite: true,      // overwrite if it exists
+      addRandomSuffix: false,      // same name => overwrite existing blob
       contentType: "application/json",
-      cacheControlMaxAge: 60,    // shorter cache to surface new content sooner
+      cacheControlMaxAge: 60,      // shorter cache to surface new content sooner
     };
     if (BLOB_RW_TOKEN) (putOpts as any).token = BLOB_RW_TOKEN;
 
@@ -78,7 +76,7 @@ export async function POST(req: NextRequest) {
       blobPath: url,
       emailed: emailedTo,
       emailId,
-      overwritten: true,
+      overwritten: true, // we always reuse the same pathname for a session
     });
   } catch (e: any) {
     return err(e?.message || "Unknown error", 500);
