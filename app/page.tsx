@@ -3,6 +3,13 @@ import React, { useEffect, useRef, useState } from "react";
 
 type Log = { who: "you" | "coach"; text: string; timestamp: Date };
 
+// Detect the explicit end-of-session message(s)
+const END_MARKERS = [
+  /\bthank you so much for practicing with me today\b/i,
+  /\bthis completes our session\b/i,
+  /\bSESSION_COMPLETE\b/i,
+];
+
 export default function RealtimeMindfulness() {
   // ----- UI / session state -----
   const [connected, setConnected] = useState(false);
@@ -92,7 +99,7 @@ export default function RealtimeMindfulness() {
         duration: sessionStartTimeRef.current
           ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
           : null,
-        totalMessages: logs.length
+        totalMessages: logs.length,
       },
       conversation: logs.map((log) => ({
         speaker: log.who === "you" ? "participant" : "coach",
@@ -100,20 +107,20 @@ export default function RealtimeMindfulness() {
         timestamp: log.timestamp.toISOString(),
         timeFromStart: sessionStartTimeRef.current
           ? Math.round((log.timestamp.getTime() - sessionStartTimeRef.current.getTime()) / 1000)
-          : null
+          : null,
       })),
       metadata: {
         exportedAt: new Date().toISOString(),
         sessionType: "mindfulness_coaching",
-        version: "1.0"
-      }
+        version: "1.0",
+      },
     };
 
     try {
       const response = await fetch("/api/save-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(sessionData)
+        body: JSON.stringify(sessionData),
       });
 
       const result = await response.json();
@@ -123,7 +130,7 @@ export default function RealtimeMindfulness() {
         const parts = [
           "Session saved.",
           result.blobPath ? "Cloud link created." : null,
-          Array.isArray(result.emailed) && result.emailed.length ? "Email sent." : "Email not configured."
+          Array.isArray(result.emailed) && result.emailed.length ? "Email sent." : "Email not configured.",
         ].filter(Boolean);
         setSaveStatus({ success: true, message: parts.join(" ") });
         console.log("Session saved to cloud:", result.blobPath || "(no blob url)");
@@ -150,7 +157,7 @@ export default function RealtimeMindfulness() {
         duration: sessionStartTimeRef.current
           ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
           : null,
-        totalMessages: logs.length
+        totalMessages: logs.length,
       },
       conversation: logs.map((log) => ({
         speaker: log.who === "you" ? "participant" : "coach",
@@ -158,13 +165,13 @@ export default function RealtimeMindfulness() {
         timestamp: log.timestamp.toISOString(),
         timeFromStart: sessionStartTimeRef.current
           ? Math.round((log.timestamp.getTime() - sessionStartTimeRef.current.getTime()) / 1000)
-          : null
+          : null,
       })),
       metadata: {
         exportedAt: new Date().toISOString(),
         sessionType: "mindfulness_coaching",
-        version: "1.0"
-      }
+        version: "1.0",
+      },
     };
 
     const jsonString = JSON.stringify(sessionData, null, 2);
@@ -185,19 +192,17 @@ export default function RealtimeMindfulness() {
     console.log(`Session data downloaded locally as ${filename}`);
   }
 
-  // --------- Session completion detection ---------
+  // --------- Session completion detection (fires on "thank you" / "This completes..." / SESSION_COMPLETE) ---------
   function checkForSessionCompletion(finalText: string) {
-    if (finalText.includes("slowly open your eyes")) {
-      waitingForFinalResponseRef.current = true;
-      console.log("Detected final prompt - waiting for user response");
-    }
-    if (finalText.includes("session has ended") || finalText.includes("SESSION_COMPLETE")) {
+    // Detect the end markers anywhere in the assistant's final chunk
+    const hit = END_MARKERS.some((re) => re.test(finalText));
+    if (!hit) return;
+
+    if (!savedOnceRef.current) {
       setSessionComplete(true);
       waitingForFinalResponseRef.current = false;
-      if (!savedOnceRef.current) {
-        void saveSessionToCloud();
-        console.log("Session completed - saving to cloud");
-      }
+      void saveSessionToCloud();
+      console.log("Detected Session End → saving to cloud");
     }
   }
 
@@ -441,7 +446,7 @@ export default function RealtimeMindfulness() {
       if (!token) throw new Error("Missing ephemeral token");
 
       const pc = new RTCPeerConnection({
-        iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
       });
       pcRef.current = pc;
 
@@ -486,8 +491,8 @@ export default function RealtimeMindfulness() {
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/sdp",
-          "OpenAI-Beta": "realtime=v1"
-        }
+          "OpenAI-Beta": "realtime=v1",
+        },
       });
 
       if (!resp.ok) {
@@ -502,7 +507,9 @@ export default function RealtimeMindfulness() {
       setSessionComplete(false);
       sessionStartTimeRef.current = new Date();
 
-      queueAssistantDelta("Hi! I'm your mindfulness coach. Hold the spacebar to speak, then release to send your message.");
+      queueAssistantDelta(
+        "Hi! I'm your mindfulness coach. Hold the spacebar to speak, then release to send your message."
+      );
       finishAssistantTurn();
     } catch (e: any) {
       console.error("Connection error:", e);
@@ -519,7 +526,7 @@ export default function RealtimeMindfulness() {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
         await stopRecording();
       }
-    } catch (e) {
+    } catch {
       // ignore
     }
 
@@ -552,17 +559,16 @@ export default function RealtimeMindfulness() {
     if (recording || stoppingRef.current) return;
     try {
       const mic = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
 
       chunksRef.current = [];
       const mr = new MediaRecorder(mic, { mimeType: "audio/webm;codecs=opus" });
       mediaRecorderRef.current = mr;
 
-      // Promise that resolves when onstop finishes
-      // (allows stopRecording to await proper cleanup)
-      // eslint-disable-next-line no-async-promise-executor
-      const stopPromise = new Promise<void>(async (resolve) => {
+      // Promise that resolves when onstop finishes (optional usage)
+      // eslint-disable-next-line @typescript-eslint/no-empty-function
+      const stopPromise = new Promise<void>((resolve) => {
         stopResolveRef.current = resolve;
       });
 
@@ -600,13 +606,13 @@ export default function RealtimeMindfulness() {
               item: {
                 type: "message",
                 role: "user",
-                content: [{ type: "input_text", text: userText }]
-              }
+                content: [{ type: "input_text", text: userText }],
+              },
             });
 
             sendRealtime({
               type: "response.create",
-              response: { modalities: ["audio", "text"] }
+              response: { modalities: ["audio", "text"] },
             });
           }
         } catch (err: any) {
@@ -878,3 +884,5 @@ export default function RealtimeMindfulness() {
     </div>
   );
 }
+
+
