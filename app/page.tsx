@@ -880,7 +880,4 @@ export default function RealtimeMindfulness() {
     </div>
   );
 }
-teAudioRef} autoPlay playsInline />
-    </div>
-  );
-}
+
