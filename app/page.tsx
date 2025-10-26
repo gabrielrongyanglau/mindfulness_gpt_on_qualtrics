@@ -5,6 +5,9 @@ type Log = { who: "you" | "coach"; text: string; timestamp: Date };
 
 // Detect session completion via explicit token only
 const END_TOKEN = /\bSESSION_COMPLETE\b/i;
+function textHasEndToken(t?: string | null) {
+  return typeof t === "string" && END_TOKEN.test(t);
+}
 
 export default function RealtimeMindfulness() {
   // ----- UI / session state -----
@@ -50,6 +53,9 @@ export default function RealtimeMindfulness() {
   const stoppingRef = useRef(false); // true while stopping MediaRecorder
   const stopResolveRef = useRef<null | (() => void)>(null); // resolves when onstop cleanup finishes
 
+  // Fallback retry timer
+  const endRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // Autoscroll
   const logEndRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -84,13 +90,26 @@ export default function RealtimeMindfulness() {
     };
   }, [connected, recording, assistantSpeaking, spacePressed]);
 
+  // --------- Beacon fallback -----------
+  function beaconSave(payload: any) {
+    try {
+      const ok = navigator.sendBeacon(
+        "/api/save-session?beacon=1",
+        new Blob([JSON.stringify(payload)], { type: "application/json" })
+      );
+      console.log("[autosave] beacon sent:", ok);
+    } catch (e) {
+      console.warn("[autosave] beacon failed:", e);
+    }
+  }
+
   // --------- Save to cloud & email (OVERWRITE same file if called twice) ---------
-  async function saveSessionToCloud() {
-    if (logs.length === 0) return;
+  async function saveSessionToCloud(): Promise<boolean> {
+    if (logs.length === 0) return false;
 
     // simple debounce to avoid thrash
     const now = Date.now();
-    if (now - lastSaveAtRef.current < 1200) return;
+    if (now - lastSaveAtRef.current < 1200) return false;
     lastSaveAtRef.current = now;
 
     setSavingSession(true);
@@ -127,32 +146,97 @@ export default function RealtimeMindfulness() {
     };
 
     try {
+      console.log("[saveSessionToCloud] POST /api/save-session", {
+        pathname,
+        bytes: JSON.stringify(sessionData).length,
+      });
+
       const response = await fetch("/api/save-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(sessionData),
+        keepalive: true, // ensure request completes during teardown
       });
 
-      const result = await response.json();
-
-      if (result?.success) {
-        const parts = [
-          "Session saved.",
-          result.blobPath ? "Cloud link ready." : null,
-          Array.isArray(result.emailed) && result.emailed.length ? "Email sent." : "Email not configured.",
-          result.overwritten ? "(overwrote previous file)" : null,
-        ].filter(Boolean);
-        setSaveStatus({ success: true, message: parts.join(" ") });
-        console.log("Session saved to cloud:", result.blobPath || "(no blob url)");
-      } else {
-        setSaveStatus({ success: false, message: `Failed to save: ${result?.error || "Unknown error"}` });
-        console.error("Failed to save session:", result?.error);
+      const text = await response.text();
+      let result: any = {};
+      try {
+        result = JSON.parse(text);
+      } catch {
+        // keep raw text
       }
+
+      console.log("[saveSessionToCloud] status", response.status, "body:", result || text);
+
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.error || text || `HTTP ${response.status}`);
+      }
+
+      setSaveStatus({
+        success: true,
+        message: `Saved. ${result.blobPath ? "Blob ok." : ""} ${
+          result.emailed?.length ? "Email sent." : ""
+        } ${result.overwritten ? "(overwrote)" : ""}`.trim(),
+      });
+      return true;
     } catch (error: any) {
-      setSaveStatus({ success: false, message: `Error: ${error?.message || "Unknown error"}` });
-      console.error("Error saving session:", error);
+      console.error("[saveSessionToCloud] FAILED:", error);
+      setSaveStatus({ success: false, message: `Save failed: ${error?.message || String(error)}` });
+      return false;
     } finally {
       setSavingSession(false);
+    }
+  }
+
+  async function saveSessionToCloudWithRetry() {
+    const ok = await saveSessionToCloud();
+    if (ok) return;
+
+    console.warn("[autosave] first attempt failed, retrying in 1s");
+    setTimeout(async () => {
+      const ok2 = await saveSessionToCloud();
+      if (!ok2) {
+        // final fallback: beacon (no response, best-effort)
+        console.warn("[autosave] second attempt failed, sending beacon");
+        const sessionKey = sessionIdRef.current ?? crypto.randomUUID();
+        const pathname = `sessions/${sessionKey}.json`;
+        beaconSave({
+          // minimal payload is enough; using last known logs
+          sessionInfo: {
+            startTime: sessionStartTimeRef.current?.toISOString(),
+            endTime: new Date().toISOString(),
+            duration: sessionStartTimeRef.current
+              ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
+              : null,
+            totalMessages: logs.length,
+          },
+          conversation: logs.map((log) => ({
+            speaker: log.who === "you" ? "participant" : "coach",
+            message: log.text,
+            timestamp: log.timestamp.toISOString(),
+          })),
+          metadata: { exportedAt: new Date().toISOString(), sessionType: "mindfulness_coaching", version: "1.0" },
+          blobPathname: pathname,
+        });
+      }
+    }, 1000);
+  }
+
+  function triggerSaveOnceWithRetry() {
+    if (!sessionComplete) setSessionComplete(true);
+    waitingForFinalResponseRef.current = false;
+
+    // allow final buffer to flush
+    setTimeout(() => {
+      void saveSessionToCloudWithRetry();
+    }, 75);
+
+    // optional one-time delayed retry
+    if (!endRetryRef.current) {
+      endRetryRef.current = setTimeout(() => {
+        endRetryRef.current = null;
+        void saveSessionToCloud();
+      }, 2000);
     }
   }
 
@@ -202,13 +286,12 @@ export default function RealtimeMindfulness() {
     console.log(`Session data downloaded locally as ${filename}`);
   }
 
-  // --------- Session completion detection (fires only on SESSION_COMPLETE) ---------
+  // --------- Session completion detection (deltas + final) ---------
   function checkForSessionCompletion(finalText: string) {
-    if (!END_TOKEN.test(finalText)) return;
-
-    setSessionComplete(true);
-    waitingForFinalResponseRef.current = false;
-    void saveSessionToCloud();
+    const hit = textHasEndToken(finalText);
+    console.log("[checkForSessionCompletion] hit:", hit, { finalText });
+    if (!hit) return;
+    triggerSaveOnceWithRetry();
     console.log("Detected SESSION_COMPLETE → saving to cloud (overwrite if exists)");
   }
 
@@ -249,6 +332,12 @@ export default function RealtimeMindfulness() {
     if (!delta) return;
     ensureCoachLine();
     assistantBufferRef.current += delta;
+
+    // Detect completion during streaming
+    if (textHasEndToken(delta) || textHasEndToken(assistantBufferRef.current)) {
+      triggerSaveOnceWithRetry();
+    }
+
     if (rafRef.current == null) {
       rafRef.current = window.requestAnimationFrame(flushAssistantBuffer);
     }
