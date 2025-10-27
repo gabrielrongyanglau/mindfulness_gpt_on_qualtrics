@@ -56,6 +56,12 @@ export default function RealtimeMindfulness() {
   // Fallback retry timer
   const endRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Mirror logs into a ref (so we can snapshot synchronously)
+  const logsRef = useRef<Log[]>([]);
+  useEffect(() => {
+    logsRef.current = logs;
+  }, [logs]);
+
   // Autoscroll
   const logEndRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -90,6 +96,23 @@ export default function RealtimeMindfulness() {
     };
   }, [connected, recording, assistantSpeaking, spacePressed]);
 
+  // --------- Transcript snapshot (merge pending assistant buffer) -----------
+  function getTranscriptSnapshot(): Log[] {
+    const merged: Log[] = logsRef.current.map((l) => ({ ...l }));
+    const pending = assistantBufferRef.current;
+    if (pending && pending.length) {
+      if (!merged.length || merged[merged.length - 1].who !== "coach") {
+        merged.push({ who: "coach", text: pending, timestamp: new Date() });
+      } else {
+        merged[merged.length - 1] = {
+          ...merged[merged.length - 1],
+          text: merged[merged.length - 1].text + pending,
+        };
+      }
+    }
+    return merged;
+  }
+
   // --------- Beacon fallback -----------
   function beaconSave(payload: any) {
     try {
@@ -105,7 +128,11 @@ export default function RealtimeMindfulness() {
 
   // --------- Save to cloud & email (OVERWRITE same file if called twice) ---------
   async function saveSessionToCloud(): Promise<boolean> {
-    if (logs.length === 0) return false;
+    const mergedLogs = getTranscriptSnapshot();
+    if (mergedLogs.length === 0) {
+      console.warn("[saveSessionToCloud] Snapshot empty at save time.");
+      // we still save metadata, but you can early-return if preferred
+    }
 
     // simple debounce to avoid thrash
     const now = Date.now();
@@ -127,9 +154,10 @@ export default function RealtimeMindfulness() {
         duration: sessionStartTimeRef.current
           ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
           : null,
-        totalMessages: logs.length,
+        totalMessages: mergedLogs.length,
       },
-      conversation: logs.map((log) => ({
+      conversation: mergedLogs.map((log, idx) => ({
+        index: idx,
         speaker: log.who === "you" ? "participant" : "coach",
         message: log.text,
         timestamp: log.timestamp.toISOString(),
@@ -178,6 +206,9 @@ export default function RealtimeMindfulness() {
           result.emailed?.length ? "Email sent." : ""
         } ${result.overwritten ? "(overwrote)" : ""}`.trim(),
       });
+
+      // we included the pending buffer in the snapshot, safe to clear it
+      assistantBufferRef.current = "";
       return true;
     } catch (error: any) {
       console.error("[saveSessionToCloud] FAILED:", error);
@@ -200,17 +231,18 @@ export default function RealtimeMindfulness() {
         console.warn("[autosave] second attempt failed, sending beacon");
         const sessionKey = sessionIdRef.current ?? crypto.randomUUID();
         const pathname = `sessions/${sessionKey}.json`;
+        const mergedLogs = getTranscriptSnapshot();
         beaconSave({
-          // minimal payload is enough; using last known logs
           sessionInfo: {
             startTime: sessionStartTimeRef.current?.toISOString(),
             endTime: new Date().toISOString(),
             duration: sessionStartTimeRef.current
               ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
               : null,
-            totalMessages: logs.length,
+            totalMessages: mergedLogs.length,
           },
-          conversation: logs.map((log) => ({
+          conversation: mergedLogs.map((log, idx) => ({
+            index: idx,
             speaker: log.who === "you" ? "participant" : "coach",
             message: log.text,
             timestamp: log.timestamp.toISOString(),
@@ -240,9 +272,15 @@ export default function RealtimeMindfulness() {
     }
   }
 
-  // Optional: Keep local download as backup
+  // --------- Manual Save button ----------
+  function handleManualSaveClick() {
+    void saveSessionToCloudWithRetry();
+  }
+
+  // Optional: Keep local download as backup (now also uses snapshot)
   function downloadSessionDataLocally() {
-    if (logs.length === 0) return;
+    const mergedLogs = getTranscriptSnapshot();
+    if (mergedLogs.length === 0) return;
 
     const sessionData = {
       sessionInfo: {
@@ -251,9 +289,10 @@ export default function RealtimeMindfulness() {
         duration: sessionStartTimeRef.current
           ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
           : null,
-        totalMessages: logs.length,
+        totalMessages: mergedLogs.length,
       },
-      conversation: logs.map((log) => ({
+      conversation: mergedLogs.map((log, idx) => ({
+        index: idx,
         speaker: log.who === "you" ? "participant" : "coach",
         message: log.text,
         timestamp: log.timestamp.toISOString(),
@@ -944,9 +983,17 @@ export default function RealtimeMindfulness() {
           </div>
 
           <div className="flex gap-2">
-            {logs.length > 0 && (
+            {logs.length > 0 ? (
               <>
-                {/* No Save-to-Cloud button by request */}
+                <button
+                  onClick={handleManualSaveClick}
+                  disabled={savingSession}
+                  className="px-4 py-2 rounded-2xl bg-purple-600 hover:bg-purple-700 disabled:bg-purple-600/50 text-white font-medium shadow transition-colors"
+                  title="Save session JSON to cloud (and email if configured)"
+                >
+                  ☁️ {savingSession ? "Saving..." : "Save to Cloud"}
+                </button>
+
                 <button
                   onClick={downloadSessionDataLocally}
                   className="px-4 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-medium shadow transition-colors"
@@ -955,8 +1002,9 @@ export default function RealtimeMindfulness() {
                   💾 Download
                 </button>
               </>
+            ) : (
+              <div className="w-[220px]" />
             )}
-            {logs.length === 0 && <div className="w-[140px]" />}
           </div>
         </div>
 
@@ -969,4 +1017,3 @@ export default function RealtimeMindfulness() {
     </div>
   );
 }
-
