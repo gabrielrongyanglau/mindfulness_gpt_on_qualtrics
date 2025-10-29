@@ -55,7 +55,6 @@ export async function POST(req: Request) {
     - *"I can hear that you're really tuning into your body."*
     - *"That's a very natural experience."*
     - *"It's wonderful that you noticed that."*
-- If the user goes off-topic, acknowledge once briefly and redirect: *"I hear you. Let's gently return to our breathing practice."*
 - Do not re-order, condense, or skip steps.
 
 ## Response flow (deliver exactly as written)
