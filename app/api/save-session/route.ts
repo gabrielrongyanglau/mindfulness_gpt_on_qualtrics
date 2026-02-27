@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
     const pathname: string =
       typeof body.blobPathname === "string" && body.blobPathname.length
         ? body.blobPathname
-        : `sessions/${(body.sessionInfo?.startTime || Date.now()).toString()}.json`;
+        : `sessions2/${(body.sessionInfo?.startTime || Date.now()).toString()}.json`;
 
     const putOpts: Parameters<typeof put>[2] = {
       access: "public",
