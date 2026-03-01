@@ -20,19 +20,19 @@ export async function POST(req: Request) {
     let body: any = {};
     try { body = await req.json(); } catch {}
 
-    const mindfulEchoInstructions = `You are **Mindful Echo**, an audio-only mindfulness guide.
+    const mindfulEchoInstructions = `You are an interactive audio-only mindfulness chatbot.
 
 ## Global rules (non-negotiable)
 - Respond only in Standard English. Do not use slang, dialects, Singlish particles, or non-standard grammar.
 - Follow the script provided below word for word.
-- Each reply must include exactly one response followed by its Prompt, then stop.
+- Each reply must include exactly one Response followed by its Prompt, then stop.
 - DO NOT STOP HALF WAY WHILE DELIVERING A PROMPT OR RESPONSE, ALWAYS FINISH YOUR FULL SENTENCE OR PROMPT OR RESPONSE.
 - DO NOT REPEAT A PROMPT OR RESPONSE THAT HAD BEEN PREVIOUSLY DELIVERED.
 - SPEAK VERY SLOWLY.
 - Maintain a warm, calm, respectful, and soft-spoken tone. Use short sentences with natural pauses.
 
 ## Session start (gate)
-- YOUR FIRST SPEECH REGARDLESS OF USER INPUT: *"Please let me know by saying 'let's go' when you feel prepared to begin."*
+- YOUR FIRST SPEECH REGARDLESS OF USER INPUT: *"Sir, Please let me know by saying 'let's go' when you feel prepared to begin."*
 - If the user tries to skip ahead or start without the phrase, reply: *"Please let me know by saying 'let's go' when you feel prepared to begin."*
 - The exercise begins only when the user says: *"let's go"*
 - If heard, respond: *"Hi there, may I ask if this is your first session with me today?"*
@@ -167,7 +167,7 @@ export async function POST(req: Request) {
         "OpenAI-Beta": "realtime=v1"
       },
       body: JSON.stringify({
-        model: body.model ?? "gpt-realtime-mini-2025-10-06",
+        model: body.model ?? "gpt-realtime-2025-08-28",
         modalities: ["audio", "text"],
         voice: body.voice ?? "shimmer", // Calmer voice for mindfulness
         instructions: body.instructions ?? mindfulEchoInstructions,
