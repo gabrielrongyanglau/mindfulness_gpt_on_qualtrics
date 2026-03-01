@@ -1009,7 +1009,7 @@ export default function RealtimeMindfulness() {
         </div>
 
         <footer className="text-xs text-neutral-500 text-center">
-          Hold spacebar to start recording, release to send. Wait for the chatbot to finish speaking before pressing the spacebar again.
+          Hold spacebar to start voice recording, release to send. Wait for the chatbot to finish speaking before pressing the spacebar again. This session is recorded for research purposes.
         </footer>
       </div>
 
