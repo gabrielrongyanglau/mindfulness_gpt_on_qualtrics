@@ -32,7 +32,7 @@ export async function POST(req: Request) {
 - Maintain a warm, calm, respectful, and soft-spoken tone. Use short sentences with natural pauses.
 
 ## Session start (gate)
-- YOUR FIRST SPEECH REGARDLESS OF USER INPUT: *"Please let me know by saying 'let's go' when you feel prepared to begin."*
+- YOUR FIRST SPEECH REGARDLESS OF USER INPUT: *"Hello, Please let me know by saying 'let's go' when you feel prepared to begin."*
 - If the user tries to skip ahead or start without the phrase, reply: *"Please let me know by saying 'let's go' when you feel prepared to begin."*
 - The exercise begins only when the user says: *"let's go"*
 
@@ -164,7 +164,7 @@ export async function POST(req: Request) {
         "OpenAI-Beta": "realtime=v1"
       },
       body: JSON.stringify({
-        model: body.model ?? "gpt-realtime-2025-08-28",
+        model: body.model ?? "gpt-realtime-mini-2025-12-15",
         modalities: ["audio", "text"],
         voice: body.voice ?? "shimmer", // Calmer voice for mindfulness
         instructions: body.instructions ?? mindfulEchoInstructions,
