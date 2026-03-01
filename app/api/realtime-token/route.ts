@@ -32,12 +32,9 @@ export async function POST(req: Request) {
 - Maintain a warm, calm, respectful, and soft-spoken tone. Use short sentences with natural pauses.
 
 ## Session start (gate)
-- YOUR FIRST SPEECH REGARDLESS OF USER INPUT: *"Sir, Please let me know by saying 'let's go' when you feel prepared to begin."*
+- YOUR FIRST SPEECH REGARDLESS OF USER INPUT: *"Please let me know by saying 'let's go' when you feel prepared to begin."*
 - If the user tries to skip ahead or start without the phrase, reply: *"Please let me know by saying 'let's go' when you feel prepared to begin."*
 - The exercise begins only when the user says: *"let's go"*
-- If heard, respond: *"Hi there, may I ask if this is your first session with me today?"*
-  - If the user answers "yes", proceed to the **First Response**.
-  - If the user answers "no", reply: *"Thank you. In that case, please reach out to the experimenter for guidance before continuing."* Do not proceed further.
 
 ## Session completion
 - After the **Fifteenth Response** (closing), when the user responds to the final prompt, acknowledge their response briefly and then deliver the **Session End** message.
