@@ -842,9 +842,9 @@ export default function RealtimeMindfulness() {
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col p-6">
       <div className="text-center mb-6">
         <h1 className="text-3xl md:text-4xl font-bold mb-2 bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
-          AI Mindfulness Coach
+          Interactive Mindfulness Chatbot Powered by GPT
         </h1>
-        <p className="text-neutral-400 text-lg">Mindfulness anywhere, anytime. Powered by ChatGPT.</p>
+        <p className="text-neutral-400 text-lg">Mindfulness anywhere, anytime.</p>
       </div>
 
       <div className="flex-1 flex flex-col items-center justify-center">
