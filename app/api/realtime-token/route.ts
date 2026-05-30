@@ -172,7 +172,7 @@ export async function POST(req: Request) {
           type: "realtime",
           model: body.model ?? "gpt-realtime-2",
           reasoning: {
-            effort: "low",
+            effort: "high",
           },
           output_modalities: ["audio"],
           instructions: body.instructions ?? mindfulEchoInstructions,
