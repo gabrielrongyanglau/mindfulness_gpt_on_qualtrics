@@ -156,33 +156,50 @@ export async function POST(req: Request) {
 - If the user says "stop," acknowledge warmly and end: *"Thank you for practicing with me today. Take care."*
 - If user becomes distressed, pause and offer support before continuing.`;
 
-    const r = await fetch("https://api.openai.com/v1/realtime/sessions", {
+    const r = await fetch("https://api.openai.com/v1/realtime/client_secrets", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${key}`,
         "Content-Type": "application/json",
-        "OpenAI-Beta": "realtime=v1"
+        "OpenAI-Safety-Identifier": "mindfulness-qualtrics",
       },
       body: JSON.stringify({
-        model: body.model ?? "gpt-realtime-mini-2025-12-15",
-        modalities: ["audio", "text"],
-        voice: body.voice ?? "shimmer", // Calmer voice for mindfulness
-        instructions: body.instructions ?? mindfulEchoInstructions,
-        // Enhanced settings for mindfulness session
-        turn_detection: {
-          type: "server_vad",
-          threshold: 0.3, // Slightly more sensitive
-          prefix_padding_ms: 400,
-          silence_duration_ms: 2000 // Allow for longer pauses during reflection
+        expires_after: {
+          anchor: "created_at",
+          seconds: 600,
         },
-        temperature: 0.6, // Very consistent responses
-        max_response_output_tokens: 3000,
-        // Additional settings for better mindfulness experience
-        input_audio_format: "pcm16",
-        output_audio_format: "pcm16",
-        input_audio_transcription: {
-          model: "whisper-1"
-        }
+        session: {
+          type: "realtime",
+          model: body.model ?? "gpt-realtime-mini-2025-12-15",
+          output_modalities: ["audio"],
+          instructions: body.instructions ?? mindfulEchoInstructions,
+          max_output_tokens: 3000,
+          audio: {
+            input: {
+              format: {
+                type: "audio/pcm",
+                rate: 24000,
+              },
+              transcription: {
+                model: "whisper-1",
+              },
+              turn_detection: {
+                type: "server_vad",
+                threshold: 0.3,
+                prefix_padding_ms: 400,
+                silence_duration_ms: 2000,
+              },
+            },
+            output: {
+              format: {
+                type: "audio/pcm",
+                rate: 24000,
+              },
+              voice: body.voice ?? "shimmer",
+              speed: 0.75,
+            },
+          },
+        },
       }),
     });
 
@@ -193,7 +210,23 @@ export async function POST(req: Request) {
     }
 
     const data = await r.json();
-    return new Response(JSON.stringify({ client_secret: data.client_secret }), {
+
+    const clientSecretValue = data.value ?? data.client_secret?.value ?? data.client_secret;
+
+    if (!clientSecretValue) {
+      console.error("OpenAI API Error: No client secret returned", data);
+      return new Response("OpenAI API Error: No client secret returned", { status: 500 });
+    }
+
+    return new Response(JSON.stringify({
+      client_secret: {
+        value: clientSecretValue,
+        expires_at: data.expires_at,
+      },
+      value: clientSecretValue,
+      expires_at: data.expires_at,
+      session: data.session,
+    }), {
       status: 200,
       headers: {
         "Content-Type": "application/json",
