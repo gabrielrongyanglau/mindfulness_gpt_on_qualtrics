@@ -39,6 +39,7 @@ export default function RealtimeMindfulness() {
 
   // Streaming text plumbing
   const assistantBufferRef = useRef<string>("");
+  const assistantTurnTextRef = useRef<string>("");
   const rafRef = useRef<number | null>(null);
 
   // Session tracking
@@ -371,6 +372,7 @@ export default function RealtimeMindfulness() {
     if (!delta) return;
     ensureCoachLine();
     assistantBufferRef.current += delta;
+    assistantTurnTextRef.current += delta;
 
     // Detect completion during streaming
     if (textHasEndToken(delta) || textHasEndToken(assistantBufferRef.current)) {
@@ -388,6 +390,7 @@ export default function RealtimeMindfulness() {
       rafRef.current = null;
     }
     flushAssistantBuffer();
+    assistantTurnTextRef.current = "";
   }
 
   // --------- Speaking state helpers ---------
@@ -423,6 +426,7 @@ export default function RealtimeMindfulness() {
   // --------- Enhanced parsers for realtime events ---------
   function extractAssistantDelta(msg: any): string | null {
     if (typeof msg?.delta === "string" && msg.delta.trim()) return msg.delta;
+    if (typeof msg?.transcript === "string" && msg.transcript.trim()) return msg.transcript;
     if (msg?.delta && typeof msg.delta.text === "string" && msg.delta.text.trim()) return msg.delta.text;
     if (msg?.delta?.content && Array.isArray(msg.delta.content)) {
       for (const c of msg.delta.content) if (typeof c?.text === "string" && c.text.trim()) return c.text;
@@ -435,6 +439,7 @@ export default function RealtimeMindfulness() {
   }
 
   function extractAssistantFinal(msg: any): string | null {
+    if (typeof msg?.transcript === "string" && msg.transcript.trim()) return msg.transcript.trim();
     if (msg?.item?.content && Array.isArray(msg.item.content)) {
       for (const contentItem of msg.item.content) {
         if (typeof contentItem?.transcript === "string" && contentItem.transcript.trim()) {
@@ -471,6 +476,13 @@ export default function RealtimeMindfulness() {
     } else {
       outboundQueueRef.current.push(s);
     }
+  }
+
+  function requestAssistantResponse() {
+    sendRealtime({
+      type: "response.create",
+      response: { output_modalities: ["audio"] },
+    });
   }
 
   function bindDataChannel(dc: RTCDataChannel) {
@@ -518,6 +530,8 @@ export default function RealtimeMindfulness() {
 
       if (
         eventType === "response.output_text.delta" ||
+        eventType === "response.output_audio_transcript.delta" ||
+        eventType === "response.audio_transcript.delta" ||
         eventType === "response.text.delta" ||
         eventType === "response.delta" ||
         eventType === "response.content_part.delta"
@@ -543,13 +557,16 @@ export default function RealtimeMindfulness() {
         eventType === "response.done" ||
         eventType === "response.completed" ||
         eventType === "response.output_text.done" ||
+        eventType === "response.output_audio_transcript.done" ||
+        eventType === "response.audio_transcript.done" ||
         eventType === "response.output_item.done"
       ) {
         const finalText = extractAssistantFinal(msg);
-        if (finalText) {
+        const currentTurnText = assistantTurnTextRef.current;
+        if (finalText && !currentTurnText.includes(finalText)) {
           queueAssistantDelta(finalText);
-          checkForSessionCompletion(finalText);
         }
+        checkForSessionCompletion(finalText || currentTurnText);
         setAssistantSpeaking(false);
         clearTurnTimers();
         finishAssistantTurn();
@@ -646,10 +663,10 @@ export default function RealtimeMindfulness() {
       setSessionComplete(false);
       sessionStartTimeRef.current = new Date();
 
-      queueAssistantDelta(
-        "Hi! I'm your mindfulness coach. Hold the spacebar to speak, then release to send your message."
-      );
-      finishAssistantTurn();
+      ensureCoachLine();
+      setAssistantSpeaking(true);
+      startTurnWatchdog();
+      requestAssistantResponse();
     } catch (e: any) {
       console.error("Connection error:", e);
       alert(e?.message || "Failed to connect");
@@ -751,10 +768,7 @@ export default function RealtimeMindfulness() {
               },
             });
 
-            sendRealtime({
-              type: "response.create",
-              response: { modalities: ["audio", "text"] },
-            });
+            requestAssistantResponse();
           }
         } catch (err: any) {
           console.error("Recording processing error:", err);
