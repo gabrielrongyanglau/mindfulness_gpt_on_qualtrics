@@ -630,12 +630,20 @@ export default function RealtimeMindfulness() {
 
       await new Promise<void>((resolve) => {
         if (pc.iceGatheringState === "complete") return resolve();
+
+        const timeout = setTimeout(() => {
+          pc.removeEventListener("icegatheringstatechange", onIce);
+          resolve();
+        }, 1200);
+
         const onIce = () => {
           if (pc.iceGatheringState === "complete") {
+            clearTimeout(timeout);
             pc.removeEventListener("icegatheringstatechange", onIce);
             resolve();
           }
         };
+
         pc.addEventListener("icegatheringstatechange", onIce);
       });
 
