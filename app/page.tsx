@@ -575,8 +575,11 @@ export default function RealtimeMindfulness() {
         const errorText = await tokenRes.text();
         throw new Error(`Token request failed: ${errorText}`);
       }
-      const { client_secret } = await tokenRes.json();
-      const token: string = client_secret?.value;
+      const tokenData = await tokenRes.json();
+      const token: string =
+        tokenData?.value ??
+        tokenData?.client_secret?.value ??
+        tokenData?.client_secret;
       if (!token) throw new Error("Missing ephemeral token");
 
       const pc = new RTCPeerConnection({
@@ -619,13 +622,12 @@ export default function RealtimeMindfulness() {
         pc.addEventListener("icegatheringstatechange", onIce);
       });
 
-      const resp = await fetch("https://api.openai.com/v1/realtime", {
+      const resp = await fetch("https://api.openai.com/v1/realtime/calls", {
         method: "POST",
         body: pc.localDescription?.sdp || "",
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/sdp",
-          "OpenAI-Beta": "realtime=v1",
         },
       });
 
