@@ -171,7 +171,7 @@ export async function POST(req: Request) {
         },
         session: {
           type: "realtime",
-          model: body.model ?? "gpt-realtime-2.1-mini",
+          model: body.model ?? "gpt-realtime-2.1",
           output_modalities: ["audio"],
           instructions: body.instructions ?? mindfulEchoInstructions,
           max_output_tokens: 3000,
