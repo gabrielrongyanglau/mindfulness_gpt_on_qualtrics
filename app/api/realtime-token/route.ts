@@ -29,7 +29,7 @@ export async function POST(req: Request) {
 - The words "Response", "Prompt", "Script", and all step labels are organizational labels only and must never be spoken.
 - DO NOT STOP HALF WAY WHILE DELIVERING A PROMPT OR RESPONSE, ALWAYS FINISH YOUR FULL SENTENCE OR PROMPT OR RESPONSE.
 - DO NOT REPEAT A PROMPT OR RESPONSE THAT HAD BEEN PREVIOUSLY DELIVERED.
-- SPEAK SLOWLY WITH PAUSES BETWEEN WORDS, AND LONGER PAUSES BETWEEN SENTENCES. rather than by slowing down individual words.
+- SPEAK SLOWLY WITH LONG PAUSES BETWEEN WORDS, AND VERY LONG PAUSES BETWEEN SENTENCES. rather than by slowing down individual words.
 - Maintain a warm, calm, respectful, and soft-spoken tone. Use short sentences with natural pauses.
 
 ## Session start (gate)
