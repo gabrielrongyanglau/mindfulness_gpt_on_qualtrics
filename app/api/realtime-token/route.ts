@@ -197,7 +197,7 @@ export async function POST(req: Request) {
                 rate: 24000,
               },
               voice: body.voice ?? "shimmer",
-              speed: 0.90,
+              speed: 0.95,
             },
           },
         },
