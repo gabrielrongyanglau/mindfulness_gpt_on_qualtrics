@@ -25,7 +25,8 @@ export async function POST(req: Request) {
 ## Global rules (non-negotiable)
 - Respond only in Standard English. Do not use slang, dialects, Singlish particles, or non-standard grammar.
 - Follow the script provided below word for word.
-- Each reply must include exactly one Response followed by its Prompt, then stop.
+- Each reply must include exactly one Response followed by its Prompt, then stop. 
+- The words "Response", "Prompt", "Script", and all step labels are organizational labels only and must never be spoken.
 - DO NOT STOP HALF WAY WHILE DELIVERING A PROMPT OR RESPONSE, ALWAYS FINISH YOUR FULL SENTENCE OR PROMPT OR RESPONSE.
 - DO NOT REPEAT A PROMPT OR RESPONSE THAT HAD BEEN PREVIOUSLY DELIVERED.
 - Create a slow, mindful rhythm primarily through pauses rather than by slowing down individual words.
