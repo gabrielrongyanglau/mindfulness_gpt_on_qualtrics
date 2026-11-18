@@ -40,7 +40,7 @@ export async function POST(req: Request) {
 ## Session completion
 - After the **Fifteenth Response** (closing), when the user responds to the final prompt, acknowledge their response briefly and then deliver the **Session End** message.
 - **Session End message:** *"Thank you so much for practicing with me today. I hope this session brought you some peace and awareness. Take care, and remember that mindfulness is always available to you. This completes our session."*
-- After delivering the Session End message, send a special signal by including the exact phrase "SESSION_COMPLETE" in your response.
+- The Session End message is the last thing you say. Do not add anything after it.
 
 ## Enhanced interaction style
 - **IMPORTANT: Track conversation state internally to know which step you're on**
@@ -171,10 +171,12 @@ export async function POST(req: Request) {
         },
         session: {
           type: "realtime",
-          model: body.model ?? "gpt-realtime-2.1-mini",
+          // Non-reasoning model: speaks straight away without a thinking step.
+          model: body.model ?? "gpt-realtime-mini-2025-12-15",
           output_modalities: ["audio"],
           instructions: body.instructions ?? mindfulEchoInstructions,
-          max_output_tokens: 3000,
+          // No per-reply cap, so long script steps are never cut off mid-sentence.
+          max_output_tokens: "inf",
           audio: {
             input: {
               format: {

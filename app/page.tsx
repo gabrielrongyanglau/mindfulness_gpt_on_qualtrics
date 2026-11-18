@@ -3,10 +3,46 @@ import React, { useEffect, useRef, useState } from "react";
 
 type Log = { who: "you" | "coach"; text: string; timestamp: Date };
 
-// Detect session completion via explicit token only
-const END_TOKEN = /\bSESSION_COMPLETE\b/i;
+// The coach's scripted closing line marks the end of the session, so nothing
+// needs to be spoken aloud as a code word. SESSION_COMPLETE is kept as a fallback.
+const END_PATTERNS = [/this completes our session/i, /\bSESSION_COMPLETE\b/i];
 function textHasEndToken(t?: string | null) {
-  return typeof t === "string" && END_TOKEN.test(t);
+  return typeof t === "string" && END_PATTERNS.some((p) => p.test(t));
+}
+
+// Recordings shorter than this are treated as accidental taps and not sent.
+const MIN_RECORDING_MS = 600;
+// How long a "disconnected" connection may try to recover before we give up.
+const DISCONNECT_GRACE_MS = 8000;
+// If a reply finishes but its audio never reports starting, unlock after this.
+const AUDIO_START_GRACE_MS = 3000;
+// Safety net in case the server never reports that the coach stopped speaking.
+const SPEAKING_WATCHDOG_MS = 4 * 60 * 1000;
+
+// Safari cannot record webm, so pick the first format this browser supports.
+function pickRecorderFormat(): { mimeType?: string; ext: string } {
+  if (typeof MediaRecorder === "undefined") return { ext: "webm" };
+  const candidates = [
+    { mimeType: "audio/webm;codecs=opus", ext: "webm" },
+    { mimeType: "audio/webm", ext: "webm" },
+    { mimeType: "audio/mp4", ext: "mp4" },
+    { mimeType: "audio/ogg;codecs=opus", ext: "ogg" },
+  ];
+  for (const c of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(c.mimeType)) return c;
+    } catch {
+      // ignore
+    }
+  }
+  return { ext: "webm" };
+}
+
+function isTypingTarget(target: EventTarget | null) {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
 }
 
 export default function RealtimeMindfulness() {
@@ -14,47 +50,61 @@ export default function RealtimeMindfulness() {
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [processing, setProcessing] = useState(false);
   const [assistantSpeaking, setAssistantSpeaking] = useState(false);
   const [logs, setLogs] = useState<Log[]>([]);
   const [sessionComplete, setSessionComplete] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
   const [savingSession, setSavingSession] = useState(false);
   const [saveStatus, setSaveStatus] = useState<{ success?: boolean; message?: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  // ----- Refs (webrtc, data channel, audio, etc.) -----
+  // Mirrors of state for event handlers (avoid stale closures)
+  const connectedRef = useRef(false);
+  const recordingRef = useRef(false);
+  const processingRef = useRef(false);
+  const speakingRef = useRef(false);
+  const spaceHeldRef = useRef(false);
+
+  // ----- WebRTC / data channel -----
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
-
   const dcRef = useRef<RTCDataChannel | null>(null);
   const dcOpenRef = useRef(false);
   const outboundQueueRef = useRef<string[]>([]);
+  const disconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Local recording
+  // ----- Microphone (opened once per session, so there is no delay or prompt per press) -----
+  const micStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
+  const recordStartRef = useRef<number>(0);
+  const recorderFormatRef = useRef<{ mimeType?: string; ext: string }>({ ext: "webm" });
 
-  // Timers
-  const speakDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const turnWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // ----- Coach speaking state -----
+  // The coach counts as speaking from the moment we ask for a reply until the
+  // server says the audio has finished PLAYING (not just finished generating).
+  const requestPendingRef = useRef(false); // response.create sent, not yet acknowledged
+  const responseActiveRef = useRef(false); // server is generating a reply
+  const audioPlayingRef = useRef(false); // reply audio is playing
+  const awaitingAudioRef = useRef(false); // reply generated but audio not reported yet
+  const audioStartedThisTurnRef = useRef(false);
+  const pendingResponseRef = useRef(false); // a reply was requested while another was active
+  const audioStartGraceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speakingWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Streaming text plumbing
-  const assistantBufferRef = useRef<string>("");
-  const assistantTurnTextRef = useRef<string>("");
+  // ----- Coach transcript plumbing -----
+  const assistantBufferRef = useRef<string>(""); // text not yet flushed to logs
+  const turnTextRef = useRef<string>(""); // full text of the current coach reply
+  const turnHadTextRef = useRef(false); // whether streamed text arrived for this reply
+  const newCoachLineRef = useRef(false); // next coach text starts a new log line
   const rafRef = useRef<number | null>(null);
 
-  // Session tracking
+  // ----- Session tracking -----
   const sessionStartTimeRef = useRef<Date | null>(null);
-  const waitingForFinalResponseRef = useRef(false);
-
-  // Overwrite behavior: stable session id (blob key) + debounce
-  const sessionIdRef = useRef<string | null>(null);
+  const sessionIdRef = useRef<string | null>(null); // stable blob key, so re-saves overwrite
   const lastSaveAtRef = useRef<number>(0); // debounce multiple triggers close together
-
-  // Robust stop handling
-  const stoppingRef = useRef(false); // true while stopping MediaRecorder
-  const stopResolveRef = useRef<null | (() => void)>(null); // resolves when onstop cleanup finishes
-
-  // Fallback retry timer
+  const endSaveTriggeredRef = useRef(false);
   const endRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Mirror logs into a ref (so we can snapshot synchronously)
@@ -69,40 +119,67 @@ export default function RealtimeMindfulness() {
     logEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
 
-  // --------- Spacebar handling (guard auto-repeat) ---------
+  function setConnectedBoth(v: boolean) {
+    connectedRef.current = v;
+    setConnected(v);
+  }
+  function setRecordingBoth(v: boolean) {
+    recordingRef.current = v;
+    setRecording(v);
+  }
+  function setProcessingBoth(v: boolean) {
+    processingRef.current = v;
+    setProcessing(v);
+  }
+
+  // --------- Spacebar handling ---------
+  // Bound once and driven by refs. While connected, the spacebar never performs its
+  // default action, so it cannot "click" a focused button such as Disconnect.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== "Space") return;
-      if (e.repeat) return; // ignore key auto-repeat
-      if (connected && !recording && !assistantSpeaking && !stoppingRef.current) {
-        e.preventDefault();
-        setSpacePressed(true);
-        startRecording();
-      }
+      if (e.code !== "Space" || !connectedRef.current || isTypingTarget(e.target)) return;
+      e.preventDefault();
+      if (e.repeat || spaceHeldRef.current) return;
+      if (recordingRef.current || processingRef.current || speakingRef.current) return;
+      spaceHeldRef.current = true;
+      setSpacePressed(true);
+      startRecording();
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.code !== "Space") return;
-      if (!spacePressed) return;
+      if (e.code !== "Space" || !connectedRef.current || isTypingTarget(e.target)) return;
       e.preventDefault();
+      if (!spaceHeldRef.current) return;
+      spaceHeldRef.current = false;
       setSpacePressed(false);
-      void stopRecording(); // do not await directly in event handler
+      stopRecording();
+    };
+
+    // If the window loses focus mid-press, the keyup never arrives: stop anyway.
+    const handleBlur = () => {
+      if (!spaceHeldRef.current) return;
+      spaceHeldRef.current = false;
+      setSpacePressed(false);
+      stopRecording();
     };
 
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", handleBlur);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", handleBlur);
     };
-  }, [connected, recording, assistantSpeaking, spacePressed]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // --------- Transcript snapshot (merge pending assistant buffer) -----------
+  // --------- Transcript snapshot (merge pending coach buffer) -----------
   function getTranscriptSnapshot(): Log[] {
     const merged: Log[] = logsRef.current.map((l) => ({ ...l }));
     const pending = assistantBufferRef.current;
     if (pending && pending.length) {
-      if (!merged.length || merged[merged.length - 1].who !== "coach") {
+      if (newCoachLineRef.current || !merged.length || merged[merged.length - 1].who !== "coach") {
         merged.push({ who: "coach", text: pending, timestamp: new Date() });
       } else {
         merged[merged.length - 1] = {
@@ -111,7 +188,35 @@ export default function RealtimeMindfulness() {
         };
       }
     }
-    return merged;
+    return merged.filter((l) => l.text.trim().length > 0);
+  }
+
+  function buildSessionData(mergedLogs: Log[], pathname?: string) {
+    return {
+      sessionInfo: {
+        startTime: sessionStartTimeRef.current?.toISOString(),
+        endTime: new Date().toISOString(),
+        duration: sessionStartTimeRef.current
+          ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
+          : null,
+        totalMessages: mergedLogs.length,
+      },
+      conversation: mergedLogs.map((log, idx) => ({
+        index: idx,
+        speaker: log.who === "you" ? "participant" : "coach",
+        message: log.text,
+        timestamp: log.timestamp.toISOString(),
+        timeFromStart: sessionStartTimeRef.current
+          ? Math.round((log.timestamp.getTime() - sessionStartTimeRef.current.getTime()) / 1000)
+          : null,
+      })),
+      metadata: {
+        exportedAt: new Date().toISOString(),
+        sessionType: "mindfulness_coaching",
+        version: "1.0",
+      },
+      ...(pathname ? { blobPathname: pathname } : {}),
+    };
   }
 
   // --------- Beacon fallback -----------
@@ -132,7 +237,6 @@ export default function RealtimeMindfulness() {
     const mergedLogs = getTranscriptSnapshot();
     if (mergedLogs.length === 0) {
       console.warn("[saveSessionToCloud] Snapshot empty at save time.");
-      // we still save metadata, but you can early-return if preferred
     }
 
     // simple debounce to avoid thrash
@@ -143,43 +247,12 @@ export default function RealtimeMindfulness() {
     setSavingSession(true);
     setSaveStatus(null);
 
-    // stable per-session pathname to overwrite if re-saved
     const sessionKey = sessionIdRef.current ?? crypto.randomUUID();
-    sessionIdRef.current = sessionKey; // ensure it's set
+    sessionIdRef.current = sessionKey;
     const pathname = `sessions/${sessionKey}.json`;
-
-    const sessionData = {
-      sessionInfo: {
-        startTime: sessionStartTimeRef.current?.toISOString(),
-        endTime: new Date().toISOString(),
-        duration: sessionStartTimeRef.current
-          ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
-          : null,
-        totalMessages: mergedLogs.length,
-      },
-      conversation: mergedLogs.map((log, idx) => ({
-        index: idx,
-        speaker: log.who === "you" ? "participant" : "coach",
-        message: log.text,
-        timestamp: log.timestamp.toISOString(),
-        timeFromStart: sessionStartTimeRef.current
-          ? Math.round((log.timestamp.getTime() - sessionStartTimeRef.current.getTime()) / 1000)
-          : null,
-      })),
-      metadata: {
-        exportedAt: new Date().toISOString(),
-        sessionType: "mindfulness_coaching",
-        version: "1.0",
-      },
-      blobPathname: pathname, // <-- tell server the key to overwrite
-    };
+    const sessionData = buildSessionData(mergedLogs, pathname);
 
     try {
-      console.log("[saveSessionToCloud] POST /api/save-session", {
-        pathname,
-        bytes: JSON.stringify(sessionData).length,
-      });
-
       const response = await fetch("/api/save-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -195,8 +268,6 @@ export default function RealtimeMindfulness() {
         // keep raw text
       }
 
-      console.log("[saveSessionToCloud] status", response.status, "body:", result || text);
-
       if (!response.ok || !result?.success) {
         throw new Error(result?.error || text || `HTTP ${response.status}`);
       }
@@ -207,9 +278,6 @@ export default function RealtimeMindfulness() {
           result.emailed?.length ? "Email sent." : ""
         } ${result.overwritten ? "(overwrote)" : ""}`.trim(),
       });
-
-      // we included the pending buffer in the snapshot, safe to clear it
-      assistantBufferRef.current = "";
       return true;
     } catch (error: any) {
       console.error("[saveSessionToCloud] FAILED:", error);
@@ -224,52 +292,33 @@ export default function RealtimeMindfulness() {
     const ok = await saveSessionToCloud();
     if (ok) return;
 
-    console.warn("[autosave] first attempt failed, retrying in 1s");
+    console.warn("[autosave] first attempt failed, retrying in 1.5s");
     setTimeout(async () => {
       const ok2 = await saveSessionToCloud();
       if (!ok2) {
-        // final fallback: beacon (no response, best-effort)
         console.warn("[autosave] second attempt failed, sending beacon");
         const sessionKey = sessionIdRef.current ?? crypto.randomUUID();
-        const pathname = `sessions/${sessionKey}.json`;
-        const mergedLogs = getTranscriptSnapshot();
-        beaconSave({
-          sessionInfo: {
-            startTime: sessionStartTimeRef.current?.toISOString(),
-            endTime: new Date().toISOString(),
-            duration: sessionStartTimeRef.current
-              ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
-              : null,
-            totalMessages: mergedLogs.length,
-          },
-          conversation: mergedLogs.map((log, idx) => ({
-            index: idx,
-            speaker: log.who === "you" ? "participant" : "coach",
-            message: log.text,
-            timestamp: log.timestamp.toISOString(),
-          })),
-          metadata: { exportedAt: new Date().toISOString(), sessionType: "mindfulness_coaching", version: "1.0" },
-          blobPathname: pathname,
-        });
+        beaconSave(buildSessionData(getTranscriptSnapshot(), `sessions/${sessionKey}.json`));
       }
-    }, 1000);
+    }, 1500);
   }
 
-  function triggerSaveOnceWithRetry() {
-    if (!sessionComplete) setSessionComplete(true);
-    waitingForFinalResponseRef.current = false;
+  function triggerEndOfSessionSave() {
+    if (endSaveTriggeredRef.current) return;
+    endSaveTriggeredRef.current = true;
+    setSessionComplete(true);
 
-    // allow final buffer to flush
+    // allow the final text to flush into the logs first
     setTimeout(() => {
       void saveSessionToCloudWithRetry();
-    }, 75);
+    }, 150);
 
-    // optional one-time delayed retry
+    // one delayed re-save (overwrites) in case anything arrived late
     if (!endRetryRef.current) {
       endRetryRef.current = setTimeout(() => {
         endRetryRef.current = null;
         void saveSessionToCloud();
-      }, 2000);
+      }, 4000);
     }
   }
 
@@ -278,37 +327,12 @@ export default function RealtimeMindfulness() {
     void saveSessionToCloudWithRetry();
   }
 
-  // Optional: Keep local download as backup (now also uses snapshot)
+  // Local download as backup
   function downloadSessionDataLocally() {
     const mergedLogs = getTranscriptSnapshot();
     if (mergedLogs.length === 0) return;
 
-    const sessionData = {
-      sessionInfo: {
-        startTime: sessionStartTimeRef.current?.toISOString(),
-        endTime: new Date().toISOString(),
-        duration: sessionStartTimeRef.current
-          ? Math.round((Date.now() - sessionStartTimeRef.current.getTime()) / 1000)
-          : null,
-        totalMessages: mergedLogs.length,
-      },
-      conversation: mergedLogs.map((log, idx) => ({
-        index: idx,
-        speaker: log.who === "you" ? "participant" : "coach",
-        message: log.text,
-        timestamp: log.timestamp.toISOString(),
-        timeFromStart: sessionStartTimeRef.current
-          ? Math.round((log.timestamp.getTime() - sessionStartTimeRef.current.getTime()) / 1000)
-          : null,
-      })),
-      metadata: {
-        exportedAt: new Date().toISOString(),
-        sessionType: "mindfulness_coaching",
-        version: "1.0",
-      },
-    };
-
-    const jsonString = JSON.stringify(sessionData, null, 2);
+    const jsonString = JSON.stringify(buildSessionData(mergedLogs), null, 2);
     const blob = new Blob([jsonString], { type: "application/json" });
     const url = URL.createObjectURL(blob);
 
@@ -322,23 +346,6 @@ export default function RealtimeMindfulness() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-
-    console.log(`Session data downloaded locally as ${filename}`);
-  }
-
-  // --------- Session completion detection (deltas + final) ---------
-  function checkForSessionCompletion(finalText: string) {
-    const hit = textHasEndToken(finalText);
-    console.log("[checkForSessionCompletion] hit:", hit, { finalText });
-    if (!hit) return;
-    triggerSaveOnceWithRetry();
-    console.log("Detected SESSION_COMPLETE → saving to cloud (overwrite if exists)");
-  }
-
-  function handleUserResponse(userText: string) {
-    if (waitingForFinalResponseRef.current && userText.trim()) {
-      console.log("User provided final response - session will complete after coach acknowledgment");
-    }
   }
 
   // --------- Logging helpers ---------
@@ -346,128 +353,98 @@ export default function RealtimeMindfulness() {
     setLogs((L) => [...L, { who: "you", text, timestamp: new Date() }]);
   }
 
-  function ensureCoachLine() {
-    setLogs((L) => {
-      if (L.length && L[L.length - 1].who === "coach") return L;
-      return [...L, { who: "coach", text: "", timestamp: new Date() }];
-    });
-  }
-
   function flushAssistantBuffer() {
+    rafRef.current = null;
     const chunk = assistantBufferRef.current;
     if (!chunk) return;
     assistantBufferRef.current = "";
+    const startNew = newCoachLineRef.current;
+    newCoachLineRef.current = false;
 
     setLogs((L) => {
-      if (!L.length || L[L.length - 1].who !== "coach") {
+      if (startNew || !L.length || L[L.length - 1].who !== "coach") {
         return [...L, { who: "coach", text: chunk, timestamp: new Date() }];
       }
       const last = L[L.length - 1];
       return [...L.slice(0, -1), { ...last, text: last.text + chunk }];
     });
-    rafRef.current = null;
   }
 
-  function queueAssistantDelta(delta: string) {
-    if (!delta) return;
-    ensureCoachLine();
-    assistantBufferRef.current += delta;
-    assistantTurnTextRef.current += delta;
-
-    // Detect completion during streaming
-    if (textHasEndToken(delta) || textHasEndToken(assistantBufferRef.current)) {
-      triggerSaveOnceWithRetry();
-    }
-
+  function appendCoachText(text: string) {
+    if (!text) return;
+    turnTextRef.current += text;
+    turnHadTextRef.current = true;
+    assistantBufferRef.current += text;
     if (rafRef.current == null) {
       rafRef.current = window.requestAnimationFrame(flushAssistantBuffer);
     }
   }
 
-  function finishAssistantTurn() {
+  function finishCoachText() {
     if (rafRef.current != null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
     flushAssistantBuffer();
-    assistantTurnTextRef.current = "";
   }
 
-  // --------- Speaking state helpers ---------
-  function markAssistantSpeaking() {
-    setAssistantSpeaking(true);
-    if (speakDebounceRef.current) clearTimeout(speakDebounceRef.current);
-    speakDebounceRef.current = setTimeout(() => {
-      setAssistantSpeaking(false);
-      speakDebounceRef.current = null;
-    }, 2000);
-  }
-
-  function startTurnWatchdog() {
-    if (turnWatchdogRef.current) clearTimeout(turnWatchdogRef.current);
-    turnWatchdogRef.current = setTimeout(() => {
-      setAssistantSpeaking(false);
-      finishAssistantTurn();
-      turnWatchdogRef.current = null;
-    }, 30000);
-  }
-
-  function clearTurnTimers() {
-    if (speakDebounceRef.current) {
-      clearTimeout(speakDebounceRef.current);
-      speakDebounceRef.current = null;
+  // --------- Speaking state ---------
+  function clearSpeakingTimers() {
+    if (audioStartGraceRef.current) {
+      clearTimeout(audioStartGraceRef.current);
+      audioStartGraceRef.current = null;
     }
-    if (turnWatchdogRef.current) {
-      clearTimeout(turnWatchdogRef.current);
-      turnWatchdogRef.current = null;
+    if (speakingWatchdogRef.current) {
+      clearTimeout(speakingWatchdogRef.current);
+      speakingWatchdogRef.current = null;
     }
   }
 
-  // --------- Enhanced parsers for realtime events ---------
-  function extractAssistantDelta(msg: any): string | null {
-    if (typeof msg?.delta === "string" && msg.delta.trim()) return msg.delta;
-    if (typeof msg?.transcript === "string" && msg.transcript.trim()) return msg.transcript;
-    if (msg?.delta && typeof msg.delta.text === "string" && msg.delta.text.trim()) return msg.delta.text;
-    if (msg?.delta?.content && Array.isArray(msg.delta.content)) {
-      for (const c of msg.delta.content) if (typeof c?.text === "string" && c.text.trim()) return c.text;
-    }
-    if (typeof msg?.text === "string" && msg.text.trim()) return msg.text;
-    if (msg?.content && Array.isArray(msg.content)) {
-      for (const c of msg.content) if (typeof c?.text === "string" && c.text.trim()) return c.text;
-    }
-    return null;
+  function resetSpeakingFlags() {
+    requestPendingRef.current = false;
+    responseActiveRef.current = false;
+    audioPlayingRef.current = false;
+    awaitingAudioRef.current = false;
+    pendingResponseRef.current = false;
+    clearSpeakingTimers();
   }
 
-  function extractAssistantFinal(msg: any): string | null {
-    if (typeof msg?.transcript === "string" && msg.transcript.trim()) return msg.transcript.trim();
-    if (msg?.item?.content && Array.isArray(msg.item.content)) {
-      for (const contentItem of msg.item.content) {
-        if (typeof contentItem?.transcript === "string" && contentItem.transcript.trim()) {
-          return contentItem.transcript.trim();
-        }
+  function updateSpeaking() {
+    const speaking =
+      requestPendingRef.current ||
+      responseActiveRef.current ||
+      audioPlayingRef.current ||
+      awaitingAudioRef.current;
+    speakingRef.current = speaking;
+    setAssistantSpeaking(speaking);
+
+    if (speaking && !speakingWatchdogRef.current) {
+      speakingWatchdogRef.current = setTimeout(() => {
+        speakingWatchdogRef.current = null;
+        console.warn("[speaking] watchdog fired; unlocking");
+        resetSpeakingFlags();
+        updateSpeaking();
+      }, SPEAKING_WATCHDOG_MS);
+    } else if (!speaking && speakingWatchdogRef.current) {
+      clearTimeout(speakingWatchdogRef.current);
+      speakingWatchdogRef.current = null;
+    }
+  }
+
+  // --------- Realtime event helpers ---------
+  function extractTranscriptFromResponse(response: any): string {
+    const output = Array.isArray(response?.output) ? response.output : [];
+    const parts: string[] = [];
+    for (const item of output) {
+      const content = Array.isArray(item?.content) ? item.content : [];
+      for (const c of content) {
+        if (typeof c?.transcript === "string") parts.push(c.transcript);
+        else if (typeof c?.text === "string") parts.push(c.text);
       }
     }
-    const paths = [msg?.response?.output_text, msg?.response?.output, msg?.output, msg?.content];
-    for (const path of paths) {
-      if (Array.isArray(path)) {
-        const parts = path
-          .map((block: any) => {
-            if (typeof block?.transcript === "string") return block.transcript;
-            if (typeof block?.content === "string") return block.content;
-            if (typeof block?.text === "string") return block.text;
-            if (typeof block === "string") return block;
-            return "";
-          })
-          .filter(Boolean);
-        const joined = parts.join("").trim();
-        if (joined) return joined;
-      }
-    }
-    if (typeof msg?.text === "string" && msg.text.trim()) return msg.text.trim();
-    return null;
+    return parts.join("").trim();
   }
 
-  // --------- Safe sender ---------
   function sendRealtime(event: any) {
     const s = JSON.stringify(event);
     const dc = dcRef.current;
@@ -479,10 +456,128 @@ export default function RealtimeMindfulness() {
   }
 
   function requestAssistantResponse() {
+    // Never ask for a new reply while one is still in progress.
+    if (requestPendingRef.current || responseActiveRef.current) {
+      pendingResponseRef.current = true;
+      return;
+    }
+    requestPendingRef.current = true;
+    updateSpeaking();
     sendRealtime({
       type: "response.create",
       response: { output_modalities: ["audio"] },
     });
+  }
+
+  function handleRealtimeEvent(msg: any) {
+    const eventType = String(msg?.type || "unknown");
+
+    switch (eventType) {
+      case "response.created": {
+        requestPendingRef.current = false;
+        responseActiveRef.current = true;
+        awaitingAudioRef.current = false;
+        audioStartedThisTurnRef.current = false;
+        turnTextRef.current = "";
+        turnHadTextRef.current = false;
+        newCoachLineRef.current = true;
+        if (audioStartGraceRef.current) {
+          clearTimeout(audioStartGraceRef.current);
+          audioStartGraceRef.current = null;
+        }
+        updateSpeaking();
+        return;
+      }
+
+      // Streaming transcript of what the coach is saying
+      case "response.output_audio_transcript.delta":
+      case "response.audio_transcript.delta":
+      case "response.output_text.delta":
+      case "response.text.delta": {
+        if (typeof msg.delta === "string") appendCoachText(msg.delta);
+        return;
+      }
+
+      // Final transcript: only used if nothing was streamed (prevents duplicates)
+      case "response.output_audio_transcript.done":
+      case "response.audio_transcript.done":
+      case "response.output_text.done":
+      case "response.text.done": {
+        const finalText = typeof msg.transcript === "string" ? msg.transcript : msg.text;
+        if (!turnHadTextRef.current && typeof finalText === "string") appendCoachText(finalText);
+        return;
+      }
+
+      // WebRTC playback events: the reliable signal for when the coach is audible
+      case "output_audio_buffer.started": {
+        audioPlayingRef.current = true;
+        audioStartedThisTurnRef.current = true;
+        awaitingAudioRef.current = false;
+        if (audioStartGraceRef.current) {
+          clearTimeout(audioStartGraceRef.current);
+          audioStartGraceRef.current = null;
+        }
+        updateSpeaking();
+        return;
+      }
+      case "output_audio_buffer.stopped":
+      case "output_audio_buffer.cleared": {
+        audioPlayingRef.current = false;
+        awaitingAudioRef.current = false;
+        updateSpeaking();
+        return;
+      }
+
+      case "response.done": {
+        if (!turnHadTextRef.current) {
+          appendCoachText(extractTranscriptFromResponse(msg.response));
+        }
+        finishCoachText();
+
+        const status = msg.response?.status;
+        if (status && status !== "completed") {
+          console.warn("[realtime] response ended with status", status, msg.response?.status_details);
+        }
+
+        requestPendingRef.current = false;
+        responseActiveRef.current = false;
+
+        // Audio usually reports "started" before generation finishes; if it has not,
+        // keep the lock briefly so participants cannot talk over the coach.
+        if (!audioStartedThisTurnRef.current && !audioPlayingRef.current) {
+          awaitingAudioRef.current = true;
+          audioStartGraceRef.current = setTimeout(() => {
+            audioStartGraceRef.current = null;
+            awaitingAudioRef.current = false;
+            updateSpeaking();
+          }, AUDIO_START_GRACE_MS);
+        }
+        updateSpeaking();
+
+        if (textHasEndToken(turnTextRef.current)) {
+          triggerEndOfSessionSave();
+        }
+
+        if (pendingResponseRef.current) {
+          pendingResponseRef.current = false;
+          requestAssistantResponse();
+        }
+        return;
+      }
+
+      case "error": {
+        console.error("API Error:", msg.error);
+        // A failed request will never get a response.created, so release it.
+        if (requestPendingRef.current && !responseActiveRef.current) {
+          requestPendingRef.current = false;
+          updateSpeaking();
+        }
+        return;
+      }
+
+      default:
+        return;
+    }
   }
 
   function bindDataChannel(dc: RTCDataChannel) {
@@ -522,71 +617,40 @@ export default function RealtimeMindfulness() {
       try {
         msg = JSON.parse(raw);
       } catch {
-        queueAssistantDelta(raw);
-        return;
+        return; // ignore non-JSON frames rather than treating them as coach speech
       }
-
-      const eventType = String(msg.type || "unknown");
-
-      if (
-        eventType === "response.output_text.delta" ||
-        eventType === "response.output_audio_transcript.delta" ||
-        eventType === "response.audio_transcript.delta" ||
-        eventType === "response.text.delta" ||
-        eventType === "response.delta" ||
-        eventType === "response.content_part.delta"
-      ) {
-        const delta = extractAssistantDelta(msg);
-        if (delta) {
-          queueAssistantDelta(delta);
-          markAssistantSpeaking();
-        }
-        return;
-      }
-
-      if (
-        eventType.includes("audio.delta") ||
-        eventType.includes("speech.delta") ||
-        eventType === "response.output_audio.delta"
-      ) {
-        markAssistantSpeaking();
-        return;
-      }
-
-      if (
-        eventType === "response.done" ||
-        eventType === "response.completed" ||
-        eventType === "response.output_text.done" ||
-        eventType === "response.output_audio_transcript.done" ||
-        eventType === "response.audio_transcript.done" ||
-        eventType === "response.output_item.done"
-      ) {
-        const finalText = extractAssistantFinal(msg);
-        const currentTurnText = assistantTurnTextRef.current;
-        if (finalText && !currentTurnText.includes(finalText)) {
-          queueAssistantDelta(finalText);
-        }
-        checkForSessionCompletion(finalText || currentTurnText);
-        setAssistantSpeaking(false);
-        clearTurnTimers();
-        finishAssistantTurn();
-        return;
-      }
-
-      if (eventType === "error") {
-        console.error("API Error:", msg.error);
-        setAssistantSpeaking(false);
-        clearTurnTimers();
-      }
+      handleRealtimeEvent(msg);
     };
   }
 
   // --------- Connect / Disconnect ---------
+  function handleConnectionLost() {
+    setNotice(
+      "The connection was lost. Please click Connect & Start to continue. You may need to start the exercise again."
+    );
+    void disconnect();
+  }
+
   async function connect() {
     if (connecting || connected) return;
     setConnecting(true);
+    setNotice(null);
 
     try {
+      // Ask for the microphone once, up front, so pressing the spacebar records instantly.
+      try {
+        micStreamRef.current = await navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        micStreamRef.current.getAudioTracks().forEach((t) => (t.enabled = false));
+        recorderFormatRef.current = pickRecorderFormat();
+      } catch (err) {
+        console.error("Microphone error:", err);
+        throw new Error(
+          "Microphone access is needed for this session. Please allow microphone access in your browser and try again."
+        );
+      }
+
       const tokenRes = await fetch("/api/realtime-token", { method: "POST" });
       if (!tokenRes.ok) {
         const errorText = await tokenRes.text();
@@ -594,9 +658,7 @@ export default function RealtimeMindfulness() {
       }
       const tokenData = await tokenRes.json();
       const token: string =
-        tokenData?.value ??
-        tokenData?.client_secret?.value ??
-        tokenData?.client_secret;
+        tokenData?.value ?? tokenData?.client_secret?.value ?? tokenData?.client_secret;
       if (!token) throw new Error("Missing ephemeral token");
 
       const pc = new RTCPeerConnection({
@@ -605,8 +667,23 @@ export default function RealtimeMindfulness() {
       pcRef.current = pc;
 
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-          disconnect();
+        if (pcRef.current !== pc) return;
+        const state = pc.connectionState;
+        if (state === "connected") {
+          if (disconnectTimerRef.current) {
+            clearTimeout(disconnectTimerRef.current);
+            disconnectTimerRef.current = null;
+          }
+        } else if (state === "disconnected") {
+          // Often a brief network blip that recovers by itself: give it time.
+          if (!disconnectTimerRef.current) {
+            disconnectTimerRef.current = setTimeout(() => {
+              disconnectTimerRef.current = null;
+              if (pcRef.current === pc && pc.connectionState !== "connected") handleConnectionLost();
+            }, DISCONNECT_GRACE_MS);
+          }
+        } else if (state === "failed") {
+          handleConnectionLost();
         }
       };
 
@@ -618,7 +695,6 @@ export default function RealtimeMindfulness() {
           el.srcObject = e.streams[0];
           el.play().catch((err) => console.warn("Audio play failed:", err));
         }
-        e.track.onended = () => setAssistantSpeaking(false);
       };
 
       pc.ondatachannel = (ev) => bindDataChannel(ev.channel);
@@ -666,14 +742,15 @@ export default function RealtimeMindfulness() {
 
       // new session id for this connection (stable for overwrites)
       sessionIdRef.current = crypto.randomUUID();
-
-      setConnected(true);
+      endSaveTriggeredRef.current = false;
       setSessionComplete(false);
+      setSaveStatus(null);
       sessionStartTimeRef.current = new Date();
+      setConnectedBoth(true);
 
-      ensureCoachLine();
-      setAssistantSpeaking(true);
-      startTurnWatchdog();
+      // Take focus off the Connect button so the spacebar cannot activate it.
+      (document.activeElement as HTMLElement | null)?.blur?.();
+
       requestAssistantResponse();
     } catch (e: any) {
       console.error("Connection error:", e);
@@ -687,18 +764,39 @@ export default function RealtimeMindfulness() {
   async function disconnect() {
     // (No auto-save on disconnect by request)
 
-    // stop local recorder safely
-    try {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        await stopRecording();
+    if (disconnectTimerRef.current) {
+      clearTimeout(disconnectTimerRef.current);
+      disconnectTimerRef.current = null;
+    }
+
+    // stop the recorder without sending anything
+    const mr = mediaRecorderRef.current;
+    if (mr) {
+      mr.ondataavailable = null;
+      mr.onstop = null;
+      try {
+        if (mr.state !== "inactive") mr.stop();
+      } catch {
+        // ignore
       }
+      mediaRecorderRef.current = null;
+    }
+    spaceHeldRef.current = false;
+    setSpacePressed(false);
+    setRecordingBoth(false);
+    setProcessingBoth(false);
+
+    // release the microphone
+    try {
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
     } catch {
       // ignore
     }
+    micStreamRef.current = null;
 
-    setRecording(false);
-    setAssistantSpeaking(false);
-    clearTurnTimers();
+    finishCoachText();
+    resetSpeakingFlags();
+    updateSpeaking();
 
     outboundQueueRef.current = [];
     dcOpenRef.current = false;
@@ -713,148 +811,135 @@ export default function RealtimeMindfulness() {
     }
 
     if (pcRef.current) {
-      pcRef.current.close();
+      const pc = pcRef.current;
       pcRef.current = null;
+      try {
+        pc.close();
+      } catch {
+        // ignore
+      }
     }
 
-    setConnected(false);
+    setConnectedBoth(false);
   }
 
-  // --------- Recording (hardened) ---------
-  async function startRecording() {
-    if (recording || stoppingRef.current) return;
+  // --------- Recording ---------
+  // Synchronous: the microphone is already open, so there is no gap in which a quick
+  // release of the spacebar could be missed and leave recording stuck on.
+  function startRecording() {
+    if (!connectedRef.current || recordingRef.current || processingRef.current || speakingRef.current) return;
+    const stream = micStreamRef.current;
+    if (!stream) {
+      setNotice("Microphone is not available. Please disconnect and connect again.");
+      return;
+    }
+
     try {
-      const mic = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-
+      stream.getAudioTracks().forEach((t) => (t.enabled = true));
       chunksRef.current = [];
-      const mr = new MediaRecorder(mic, { mimeType: "audio/webm;codecs=opus" });
+      const { mimeType } = recorderFormatRef.current;
+      const mr = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       mediaRecorderRef.current = mr;
-
-      // Promise that resolves when onstop finishes (optional)
-      // eslint-disable-next-line @typescript-eslint/no-empty-function
-      const stopPromise = new Promise<void>((resolve) => {
-        stopResolveRef.current = resolve;
-      });
 
       mr.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
       };
-
-      mr.onstop = async () => {
-        try {
-          const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-
-          const fd = new FormData();
-          fd.append("audio", blob, "recording.webm");
-          const res = await fetch("/api/transcribe", { method: "POST", body: fd });
-
-          if (!res.ok) {
-            const errorText = await res.text();
-            throw new Error(`Transcription failed: ${errorText}`);
-          }
-
-          const { text } = await res.json();
-          const userText = (text || "").trim();
-
-          appendYou(userText || "[No speech detected]");
-
-          if (userText) {
-            handleUserResponse(userText);
-
-            ensureCoachLine();
-            setAssistantSpeaking(true);
-            startTurnWatchdog();
-
-            sendRealtime({
-              type: "conversation.item.create",
-              item: {
-                type: "message",
-                role: "user",
-                content: [{ type: "input_text", text: userText }],
-              },
-            });
-
-            requestAssistantResponse();
-          }
-        } catch (err: any) {
-          console.error("Recording processing error:", err);
-          appendYou("[Recording processing failed]");
-        } finally {
-          try {
-            const stream = mediaRecorderRef.current?.stream;
-            if (stream) stream.getTracks().forEach((track) => track.stop());
-          } catch (e) {
-            console.error("Error stopping media tracks:", e);
-          }
-          mediaRecorderRef.current = null;
-          stoppingRef.current = false;
-          setRecording(false); // <- only here, after cleanup
-          stopResolveRef.current?.();
-          stopResolveRef.current = null;
-        }
+      mr.onstop = () => {
+        void handleRecordingStopped(mr);
       };
 
+      recordStartRef.current = Date.now();
       mr.start();
-      setRecording(true);
-      void stopPromise; // keep reference (optional)
-    } catch (err: any) {
+      setNotice(null);
+      setRecordingBoth(true);
+    } catch (err) {
       console.error("Failed to start recording:", err);
-      alert("Microphone access denied");
+      stream.getAudioTracks().forEach((t) => (t.enabled = false));
+      mediaRecorderRef.current = null;
+      setRecordingBoth(false);
+      setNotice("Recording could not start. Please try again.");
     }
   }
 
-  async function stopRecording() {
+  function stopRecording() {
     const mr = mediaRecorderRef.current;
-    if (!mr) {
-      setRecording(false);
+    if (!mr || mr.state === "inactive") {
+      setRecordingBoth(false);
       return;
     }
-    if (stoppingRef.current) return;
-
-    stoppingRef.current = true;
-
-    if (mr.state === "inactive") {
-      stoppingRef.current = false;
-      setRecording(false);
-      return;
-    }
-
+    // Lock immediately so a new press cannot start before this clip is processed.
+    setProcessingBoth(true);
+    setRecordingBoth(false);
     try {
-      mr.stop(); // onstop will do cleanup & setRecording(false)
+      mr.stop(); // handleRecordingStopped runs from onstop
     } catch (e) {
       console.warn("mr.stop() threw:", e);
-      stoppingRef.current = false;
-      setRecording(false);
-      return;
+      mediaRecorderRef.current = null;
+      micStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = false));
+      setProcessingBoth(false);
     }
+  }
 
-    // Wait for onstop to finish (or watchdog)
-    await new Promise<void>((resolve) => {
-      if (stopResolveRef.current) {
-        const watchdog = setTimeout(() => {
-          console.warn("onstop watchdog fired; forcing cleanup");
-          stoppingRef.current = false;
-          setRecording(false);
-          resolve();
-        }, 5000);
-        const prev = stopResolveRef.current;
-        stopResolveRef.current = () => {
-          clearTimeout(watchdog);
-          prev?.();
-          resolve();
-        };
-      } else {
-        resolve();
+  async function handleRecordingStopped(mr: MediaRecorder) {
+    micStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = false));
+    if (mediaRecorderRef.current === mr) mediaRecorderRef.current = null;
+
+    const durationMs = Date.now() - recordStartRef.current;
+    const chunks = chunksRef.current;
+    chunksRef.current = [];
+
+    try {
+      if (durationMs < MIN_RECORDING_MS || chunks.length === 0) {
+        setNotice("That was too short. Hold the spacebar down while you speak, then release it.");
+        return;
       }
-    });
+
+      const { mimeType, ext } = recorderFormatRef.current;
+      const blob = new Blob(chunks, { type: (mimeType || "audio/webm").split(";")[0] });
+
+      const fd = new FormData();
+      fd.append("audio", blob, `recording.${ext}`);
+      const res = await fetch("/api/transcribe", { method: "POST", body: fd });
+
+      if (!res.ok) {
+        const errorText = await res.text();
+        throw new Error(`Transcription failed: ${errorText}`);
+      }
+
+      const { text } = await res.json();
+      const userText = (text || "").trim();
+
+      if (!connectedRef.current) return;
+
+      if (!userText) {
+        appendYou("[No speech detected]");
+        setNotice("Sorry, I could not hear that. Please hold the spacebar and try again.");
+        return;
+      }
+
+      appendYou(userText);
+      sendRealtime({
+        type: "conversation.item.create",
+        item: {
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text: userText }],
+        },
+      });
+      requestAssistantResponse();
+    } catch (err: any) {
+      console.error("Recording processing error:", err);
+      appendYou("[Recording processing failed]");
+      setNotice("Something went wrong processing your recording. Please try again.");
+    } finally {
+      setProcessingBoth(false);
+    }
   }
 
   function toggleRecording() {
-    if (!connected || assistantSpeaking) return;
-    if (stoppingRef.current) return;
-    recording ? void stopRecording() : void startRecording();
+    if (!connected || assistantSpeaking || processing) return;
+    if (recording) stopRecording();
+    else startRecording();
   }
 
   function formatTime(date: Date) {
@@ -876,9 +961,9 @@ export default function RealtimeMindfulness() {
           <div className="flex flex-col gap-3 mb-6 items-center justify-center">
             <div
               className={`px-8 py-4 rounded-2xl font-semibold shadow-lg transition-all flex items-center gap-3 ${
-                spacePressed
+                spacePressed || recording
                   ? "bg-amber-500 text-black animate-pulse scale-105"
-                  : assistantSpeaking
+                  : assistantSpeaking || processing
                   ? "bg-neutral-700 text-neutral-400 opacity-50"
                   : "bg-blue-600 text-white"
               }`}
@@ -886,15 +971,22 @@ export default function RealtimeMindfulness() {
               <div className="flex items-center gap-2">
                 <kbd className="px-3 py-1 bg-black/20 rounded text-sm font-mono">SPACE</kbd>
                 <span>
-                  {spacePressed ? "🛑 Recording... (Release to send)" : assistantSpeaking ? "🎧 Coach Speaking..." : "Hold to Speak"}
+                  {recording
+                    ? "🛑 Recording... (Release to send)"
+                    : processing
+                    ? "⏳ Processing..."
+                    : assistantSpeaking
+                    ? "🎧 Coach Speaking..."
+                    : "Hold to Speak"}
                 </span>
               </div>
             </div>
 
             {/* Alternative button for mobile/touch devices */}
             <button
+              type="button"
               onClick={toggleRecording}
-              disabled={assistantSpeaking || stoppingRef.current}
+              disabled={assistantSpeaking || processing}
               className={`px-4 py-2 rounded-xl text-sm font-medium transition-all md:hidden ${
                 recording ? "bg-amber-500/80 text-black" : "bg-blue-600/80 text-white"
               }`}
@@ -902,6 +994,14 @@ export default function RealtimeMindfulness() {
             >
               {recording ? "Tap to Stop" : "Tap to Record"}
             </button>
+          </div>
+        )}
+
+        {notice && (
+          <div className="text-center mb-4">
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-amber-500/10 border border-amber-500/20">
+              <span className="text-amber-300 text-sm font-medium">{notice}</span>
+            </div>
           </div>
         )}
 
@@ -980,6 +1080,8 @@ export default function RealtimeMindfulness() {
           <div>
             {!connected ? (
               <button
+                key="connect"
+                type="button"
                 onClick={connect}
                 disabled={connecting}
                 className="px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-500/50 text-black font-semibold shadow-lg transition-colors"
@@ -988,7 +1090,9 @@ export default function RealtimeMindfulness() {
               </button>
             ) : (
               <button
-                onClick={disconnect}
+                key="disconnect"
+                type="button"
+                onClick={() => void disconnect()}
                 className="px-4 py-2 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-medium shadow transition-colors"
               >
                 📞 Disconnect
