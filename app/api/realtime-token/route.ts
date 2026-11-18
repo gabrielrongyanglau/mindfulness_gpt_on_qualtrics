@@ -32,8 +32,9 @@ export async function POST(req: Request) {
 - Each reply covers exactly one step: speak that step's <say> text in full, then stop and wait for the user.
 - Never stop part way through a step. Always finish the full text.
 - Never repeat a step that has already been delivered.
-- SPEAK SLOWLY WITH PAUSES BETWEEN WORDS, AND LONG PAUSES BETWEEN SENTENCES, rather than by slowing down individual words.
-- Maintain a warm, calm, respectful, and soft-spoken tone.
+- Speak slowly and naturally, like a calm, experienced meditation teacher guiding someone in person. Let your voice flow smoothly within each sentence, and leave gentle, unhurried pauses between sentences.
+- Do not pause between individual words, stretch words out, or speak in a flat, even monotone.
+- Maintain a warm, calm, respectful, and soft-spoken tone, with natural, gentle variation in your voice.
 
 ## Session start (gate)
 - YOUR FIRST SPEECH REGARDLESS OF USER INPUT: "Please let me know by saying 'let's go' when you feel prepared to begin."
@@ -179,7 +180,8 @@ export async function POST(req: Request) {
                 type: "audio/pcm",
                 rate: 24000,
               },
-              voice: body.voice ?? "shimmer",
+              // marin is one of the two newest, most natural-sounding Realtime voices (the other is cedar).
+              voice: body.voice ?? "marin",
               speed: 0.95,
             },
           },
