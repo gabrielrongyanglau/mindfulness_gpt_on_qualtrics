@@ -171,8 +171,10 @@ export async function POST(req: Request) {
         },
         session: {
           type: "realtime",
-          // Non-reasoning model: speaks straight away without a thinking step.
-          model: body.model ?? "gpt-realtime-mini-2025-12-15",
+          // Newer mini model with reasoning turned down to the lowest level,
+          // so it speaks almost straight away without a noticeable thinking step.
+          model: body.model ?? "gpt-realtime-2.1-mini",
+          reasoning: { effort: "minimal" },
           output_modalities: ["audio"],
           instructions: body.instructions ?? mindfulEchoInstructions,
           // No per-reply cap, so long script steps are never cut off mid-sentence.
