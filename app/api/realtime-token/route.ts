@@ -180,10 +180,10 @@ export async function POST(req: Request) {
                 type: "audio/pcm",
                 rate: 24000,
               },
-              // marin is one of the two newest, most natural-sounding Realtime voices (the other is cedar).
-              voice: body.voice ?? "marin",
+              // cedar is one of the two newest, most natural-sounding Realtime voices (the other is marin).
+              voice: body.voice ?? "cedar",
               // Slightly slower than normal speech for a relaxed meditation pace (range 0.25 to 1.5).
-              speed: 0.85,
+              speed: 0.9,
             },
           },
         },
